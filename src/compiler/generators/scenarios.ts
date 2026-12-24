@@ -55,11 +55,42 @@ const MAX_DEPTH = 2 * MAX_SCHEMA_DEPTH + 2;
 export const MAX_GENERATED_LENGTH = 4096;
 export const MAX_GENERATED_ITEMS = 50;
 
+// Weighted work units, not a byte-accurate memory estimate. Each value costs
+// at least 16 units, plus key/text lengths. The suite also charges every clone.
+export const MAX_EXAMPLE_UNITS = 250_000;
+export const MAX_SCENARIO_SUITE_UNITS = 2_000_000;
+const VALUE_UNITS = 16;
+
+class WorkBudget {
+  private remaining: number;
+  constructor(private readonly label: string, limit: number) {
+    if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error("Invalid generation budget");
+    this.remaining = limit;
+  }
+  spend(units: number): void {
+    if (units > this.remaining) {
+      throw new Error(`${this.label} generation budget exceeded; reduce nested array minimums, string lengths or the number of fields/endpoints.`);
+    }
+    this.remaining -= units;
+  }
+}
+
+function jsonUnits(value: Json | undefined): number {
+  if (value === undefined) return 0;
+  if (typeof value === "string") return VALUE_UNITS + value.length;
+  if (Array.isArray(value)) return VALUE_UNITS + value.reduce<number>((sum, item) => sum + jsonUnits(item), 0);
+  if (value !== null && typeof value === "object") {
+    return VALUE_UNITS + Object.entries(value).reduce((sum, [key, item]) => sum + key.length + jsonUnits(item), 0);
+  }
+  return VALUE_UNITS;
+}
+
 /** Builds example values that satisfy an IR schema. */
 export class ExampleFactory {
   private readonly models: Map<string, IRModel>;
 
-  constructor(models: readonly IRModel[]) {
+  constructor(models: readonly IRModel[], private readonly maxExampleUnits = MAX_EXAMPLE_UNITS,
+              private readonly chargeSuite?: (units: number) => void) {
     this.models = new Map(models.map((m) => [m.name, m]));
   }
 
@@ -74,13 +105,27 @@ export class ExampleFactory {
   }
 
   example(schema: IRSchema, mode: "full" | "minimal", hint = "value", depth = 0): Json {
+    const local = new WorkBudget("Example", this.maxExampleUnits);
+    const charge = (units: number) => { local.spend(units); this.chargeSuite?.(units); };
+    return this.build(schema, mode, hint, depth, charge);
+  }
+
+  private build(schema: IRSchema, mode: "full" | "minimal", hint: string, depth: number,
+                charge: (units: number) => void): Json {
     if (depth > MAX_DEPTH) throw new Error("Schema nesting too deep for example generation");
+    charge(VALUE_UNITS);
     const s = this.resolve(schema);
     switch (s.kind) {
       case "string": {
-        if (s.enum && s.enum.length > 0) return s.enum[0];
-        if (s.format === "email") return emailOfLength(clamp(16, s.minLength ?? 0, s.maxLength ?? Infinity));
-        return stringOfLength(`example-${hint}`, clamp(`example-${hint}`.length, s.minLength ?? 0, s.maxLength ?? Infinity));
+        if (s.enum && s.enum.length > 0) { charge(s.enum[0].length); return s.enum[0]; }
+        if (s.format === "email") {
+          const length = clamp(16, s.minLength ?? 0, s.maxLength ?? Infinity);
+          charge(length);
+          return emailOfLength(length);
+        }
+        const length = clamp(`example-${hint}`.length, s.minLength ?? 0, s.maxLength ?? Infinity);
+        charge(length);
+        return stringOfLength(`example-${hint}`, length);
       }
       case "integer":
       case "number": {
@@ -95,13 +140,14 @@ export class ExampleFactory {
         return true;
       case "array": {
         const count = clamp(1, s.minItems ?? 0, s.maxItems ?? Infinity);
-        return Array.from({ length: count }, () => this.example(s.items, mode, hint, depth + 1));
+        return Array.from({ length: count }, () => this.build(s.items, mode, hint, depth + 1, charge));
       }
       case "object": {
         const out: { [key: string]: Json } = {};
         for (const p of s.properties) {
           if (mode === "minimal" && !p.required) continue;
-          out[p.name] = this.example(p.schema, mode, p.name, depth + 1);
+          charge(p.name.length);
+          out[p.name] = this.build(p.schema, mode, p.name, depth + 1, charge);
         }
         return out;
       }
@@ -188,8 +234,19 @@ interface Mutation {
  * Walks a schema alongside a valid example and produces one invalid mutation
  * per applicable constraint.
  */
-function mutations(factory: ExampleFactory, schema: IRSchema, base: Json): Mutation[] {
+function mutations(factory: ExampleFactory, schema: IRSchema, base: Json, budget: WorkBudget, metadataUnits: number): Mutation[] {
   const out: Mutation[] = [];
+  const baseUnits = jsonUnits(base);
+  const mutate = (segments: (string | number)[], value: Json | undefined): Json => {
+    // Reserve the work of cloning the full input before structuredClone runs.
+    budget.spend(baseUnits + jsonUnits(value) + 64);
+    return setAt(base, segments, value);
+  };
+
+  const add = (mutation: Mutation) => {
+    budget.spend(mutation.description.length + mutation.violation.instancePath.length + metadataUnits);
+    out.push(mutation);
+  };
 
   const walk = (sch: IRSchema, segments: (string | number)[], label: string, depth: number) => {
     if (depth > MAX_DEPTH) throw new Error("Schema nesting too deep for scenario generation");
@@ -202,19 +259,19 @@ function mutations(factory: ExampleFactory, schema: IRSchema, base: Json): Mutat
         const declared = new Set(s.properties.map((p) => p.name));
         let extra = "unexpectedField";
         for (let i = 2; declared.has(extra); i++) extra = `unexpectedField${i}`;
-        out.push({
+        add({
           category: "unknown-property",
           description: `Unknown property '${extra}' added to ${at}`,
-          input: setAt(base, [...segments, extra], true),
+          input: mutate([...segments, extra], true),
           violation: { instancePath: path, keyword: "additionalProperties" },
         });
         for (const p of s.properties) {
           const childLabel = label ? `${label}.${p.name}` : p.name;
           if (p.required) {
-            out.push({
+            add({
               category: "missing-required",
               description: `Required field '${childLabel}' is missing`,
-              input: setAt(base, [...segments, p.name], undefined),
+              input: mutate([...segments, p.name], undefined),
               violation: { instancePath: path, keyword: "required" },
             });
           }
@@ -224,14 +281,14 @@ function mutations(factory: ExampleFactory, schema: IRSchema, base: Json): Mutat
       }
       case "array": {
         const wrong: Json = "not-an-array";
-        out.push({ category: "wrong-type", description: `'${at}' is a string instead of an array`, input: setAt(base, segments, wrong), violation: { instancePath: path, keyword: "type" } });
+        add({ category: "wrong-type", description: `'${at}' is a string instead of an array`, input: mutate(segments, wrong), violation: { instancePath: path, keyword: "type" } });
         if (s.minItems !== undefined && s.minItems > 0) {
           const items = Array.from({ length: s.minItems - 1 }, () => factory.example(s.items, "full", at));
-          out.push({ category: "too-few-items", description: `'${at}' has ${s.minItems - 1} items, fewer than MIN_ITEMS ${s.minItems}`, input: setAt(base, segments, items), violation: { instancePath: path, keyword: "minItems" } });
+          add({ category: "too-few-items", description: `'${at}' has ${s.minItems - 1} items, fewer than MIN_ITEMS ${s.minItems}`, input: mutate(segments, items), violation: { instancePath: path, keyword: "minItems" } });
         }
         if (s.maxItems !== undefined && s.maxItems <= MAX_GENERATED_ITEMS) {
           const items = Array.from({ length: s.maxItems + 1 }, () => factory.example(s.items, "full", at));
-          out.push({ category: "too-many-items", description: `'${at}' has ${s.maxItems + 1} items, more than MAX_ITEMS ${s.maxItems}`, input: setAt(base, segments, items), violation: { instancePath: path, keyword: "maxItems" } });
+          add({ category: "too-many-items", description: `'${at}' has ${s.maxItems + 1} items, more than MAX_ITEMS ${s.maxItems}`, input: mutate(segments, items), violation: { instancePath: path, keyword: "maxItems" } });
         }
         // Descend into the first element when the example has one.
         const current = segments.reduce<Json>((acc, seg) => (acc as Record<string, Json>)[seg as string], base);
@@ -239,48 +296,48 @@ function mutations(factory: ExampleFactory, schema: IRSchema, base: Json): Mutat
         return;
       }
       case "string": {
-        out.push({ category: "wrong-type", description: `'${at}' is a number instead of a string`, input: setAt(base, segments, 12345), violation: { instancePath: path, keyword: "type" } });
+        add({ category: "wrong-type", description: `'${at}' is a number instead of a string`, input: mutate(segments, 12345), violation: { instancePath: path, keyword: "type" } });
         if (s.format === "email") {
-          out.push({ category: "invalid-email", description: `'${at}' is not a valid email address`, input: setAt(base, segments, "not-an-email"), violation: { instancePath: path, keyword: "format" } });
+          add({ category: "invalid-email", description: `'${at}' is not a valid email address`, input: mutate(segments, "not-an-email"), violation: { instancePath: path, keyword: "format" } });
         }
         if (s.minLength !== undefined && s.minLength > 0) {
-          out.push({ category: "too-short", description: `'${at}' is shorter than MIN_LENGTH ${s.minLength}`, input: setAt(base, segments, "x".repeat(s.minLength - 1)), violation: { instancePath: path, keyword: "minLength" } });
+          add({ category: "too-short", description: `'${at}' is shorter than MIN_LENGTH ${s.minLength}`, input: mutate(segments, "x".repeat(s.minLength - 1)), violation: { instancePath: path, keyword: "minLength" } });
         }
         if (s.maxLength !== undefined && s.maxLength <= MAX_GENERATED_LENGTH) {
-          out.push({ category: "too-long", description: `'${at}' is longer than MAX_LENGTH ${s.maxLength}`, input: setAt(base, segments, "x".repeat(s.maxLength + 1)), violation: { instancePath: path, keyword: "maxLength" } });
+          add({ category: "too-long", description: `'${at}' is longer than MAX_LENGTH ${s.maxLength}`, input: mutate(segments, "x".repeat(s.maxLength + 1)), violation: { instancePath: path, keyword: "maxLength" } });
         }
         if (s.enum && s.enum.length > 0) {
           let bad = "not-a-listed-value";
           while (s.enum.includes(bad)) bad += "-x";
-          out.push({ category: "invalid-enum", description: `'${at}' is not one of ${s.enum.map((v) => JSON.stringify(v)).join(", ")}`, input: setAt(base, segments, bad), violation: { instancePath: path, keyword: "enum" } });
+          add({ category: "invalid-enum", description: `'${at}' is not one of ${s.enum.map((v) => JSON.stringify(v)).join(", ")}`, input: mutate(segments, bad), violation: { instancePath: path, keyword: "enum" } });
         }
         return;
       }
       case "integer":
       case "number": {
-        out.push({ category: "wrong-type", description: `'${at}' is a string instead of a ${s.kind}`, input: setAt(base, segments, "not-a-number"), violation: { instancePath: path, keyword: "type" } });
+        add({ category: "wrong-type", description: `'${at}' is a string instead of a ${s.kind}`, input: mutate(segments, "not-a-number"), violation: { instancePath: path, keyword: "type" } });
         if (s.kind === "integer") {
           // May additionally break RANGE when min == max; the "type" violation is reported regardless.
           const nearMinimum = (s.minimum ?? 0) + 0.5;
           const frac = Number.isInteger(nearMinimum) ? 0.5 : nearMinimum;
-          out.push({ category: "non-integer", description: `'${at}' is a fractional number instead of an integer`, input: setAt(base, segments, frac), violation: { instancePath: path, keyword: "type" } });
+          add({ category: "non-integer", description: `'${at}' is a fractional number instead of an integer`, input: mutate(segments, frac), violation: { instancePath: path, keyword: "type" } });
         }
         if (s.minimum !== undefined) {
           const bad = outsideBound(s.minimum, -1);
-          if (bad !== undefined) out.push({ category: "below-minimum", description: `'${at}' is below the RANGE minimum ${s.minimum}`, input: setAt(base, segments, bad), violation: { instancePath: path, keyword: "minimum" } });
+          if (bad !== undefined) add({ category: "below-minimum", description: `'${at}' is below the RANGE minimum ${s.minimum}`, input: mutate(segments, bad), violation: { instancePath: path, keyword: "minimum" } });
         }
         if (s.maximum !== undefined) {
           const bad = outsideBound(s.maximum, 1);
-          if (bad !== undefined) out.push({ category: "above-maximum", description: `'${at}' is above the RANGE maximum ${s.maximum}`, input: setAt(base, segments, bad), violation: { instancePath: path, keyword: "maximum" } });
+          if (bad !== undefined) add({ category: "above-maximum", description: `'${at}' is above the RANGE maximum ${s.maximum}`, input: mutate(segments, bad), violation: { instancePath: path, keyword: "maximum" } });
         }
         if (s.enum && s.enum.length > 0) {
           const bad = outsideNumericEnum(s.enum);
-          out.push({ category: "invalid-enum", description: `'${at}' is not one of ${s.enum.join(", ")}`, input: setAt(base, segments, bad), violation: { instancePath: path, keyword: "enum" } });
+          add({ category: "invalid-enum", description: `'${at}' is not one of ${s.enum.join(", ")}`, input: mutate(segments, bad), violation: { instancePath: path, keyword: "enum" } });
         }
         return;
       }
       case "boolean":
-        out.push({ category: "wrong-type", description: `'${at}' is a string instead of a boolean`, input: setAt(base, segments, "true"), violation: { instancePath: path, keyword: "type" } });
+        add({ category: "wrong-type", description: `'${at}' is a string instead of a boolean`, input: mutate(segments, "true"), violation: { instancePath: path, keyword: "type" } });
         return;
     }
   };
@@ -299,8 +356,9 @@ function targetLabel(t: ScenarioTarget): string {
 }
 
 /** Generates test scenarios for every request, parameter set and response body in the IR. */
-export function generateScenarios(doc: IRDocument): ScenarioSuite {
-  const factory = new ExampleFactory(doc.models);
+export function generateScenarios(doc: IRDocument, limits: { maxExampleUnits?: number; maxSuiteUnits?: number } = {}): ScenarioSuite {
+  const budget = new WorkBudget("Scenario", limits.maxSuiteUnits ?? MAX_SCENARIO_SUITE_UNITS);
+  const factory = new ExampleFactory(doc.models, limits.maxExampleUnits ?? MAX_EXAMPLE_UNITS, units => budget.spend(units));
   const endpoints = new Map(doc.endpoints.map((e) => [e.name, e]));
   const scenarios: TestScenario[] = [];
 
@@ -311,16 +369,19 @@ export function generateScenarios(doc: IRDocument): ScenarioSuite {
     const prefix = `${endpoint.name}.${targetLabel(target)}`;
     const common = { endpoint: endpoint.name, method: endpoint.method.toUpperCase(), path: endpoint.path, target, schema: named.name };
 
+    const metadataUnits = 64 + named.name.length + endpoint.name.length + endpoint.path.length;
     const full = factory.example(named.schema, "full");
+    budget.spend(metadataUnits);
     scenarios.push({ ...common, id: `${prefix}.valid-full`, category: "valid-full", description: "All declared fields with valid values", input: full, expect: "valid" });
 
     const minimal = factory.example(named.schema, "minimal");
     if (JSON.stringify(minimal) !== JSON.stringify(full)) {
+      budget.spend(metadataUnits);
       scenarios.push({ ...common, id: `${prefix}.valid-minimal`, category: "valid-minimal", description: "Only required fields", input: minimal, expect: "valid" });
     }
 
     const counts = new Map<string, number>();
-    for (const m of mutations(factory, named.schema, full)) {
+    for (const m of mutations(factory, named.schema, full, budget, metadataUnits)) {
       const n = (counts.get(m.category) ?? 0) + 1;
       counts.set(m.category, n);
       scenarios.push({
