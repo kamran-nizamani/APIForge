@@ -115,6 +115,37 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(Math.max(n, min), max);
 }
 
+/** Preserve the usual +/-1 example, but move one representable float if
+ * rounding makes that arithmetic a no-op. Infinity cannot be serialized as
+ * a JSON number, so omit a boundary for which no finite value exists.
+ */
+function outsideBound(bound: number, direction: -1 | 1): number | undefined {
+  const candidate = bound + direction;
+  if (Number.isFinite(candidate) && candidate !== bound) return candidate;
+  if (!Number.isFinite(candidate)) return undefined;
+  const bytes = new DataView(new ArrayBuffer(8));
+  bytes.setFloat64(0, bound);
+  const high = bytes.getUint32(0);
+  const low = bytes.getUint32(4);
+  const increment = (bound > 0) === (direction > 0);
+  bytes.setUint32(4, increment ? low + 1 : low - 1);
+  if (increment && low === 0xffffffff) bytes.setUint32(0, high + 1);
+  if (!increment && low === 0) bytes.setUint32(0, high - 1);
+  const adjacent = bytes.getFloat64(0);
+  return Number.isFinite(adjacent) ? adjacent : undefined;
+}
+
+function outsideNumericEnum(values: readonly number[]): number {
+  const listed = new Set(values);
+  const max = values.reduce((a, b) => Math.max(a, b), -Infinity);
+  const usual = max + 1;
+  if (Number.isFinite(usual) && !listed.has(usual)) return usual;
+  // N distinct listed values cannot cover all N+1 integers from 0 to N.
+  let candidate = 0;
+  while (listed.has(candidate)) candidate++;
+  return candidate;
+}
+
 function stringOfLength(base: string, length: number): string {
   if (length <= base.length) return base.slice(0, length);
   return base + "x".repeat(length - base.length);
@@ -230,17 +261,20 @@ function mutations(factory: ExampleFactory, schema: IRSchema, base: Json): Mutat
         out.push({ category: "wrong-type", description: `'${at}' is a string instead of a ${s.kind}`, input: setAt(base, segments, "not-a-number"), violation: { instancePath: path, keyword: "type" } });
         if (s.kind === "integer") {
           // May additionally break RANGE when min == max; the "type" violation is reported regardless.
-          const frac = (s.minimum ?? 0) + 0.5;
+          const nearMinimum = (s.minimum ?? 0) + 0.5;
+          const frac = Number.isInteger(nearMinimum) ? 0.5 : nearMinimum;
           out.push({ category: "non-integer", description: `'${at}' is a fractional number instead of an integer`, input: setAt(base, segments, frac), violation: { instancePath: path, keyword: "type" } });
         }
         if (s.minimum !== undefined) {
-          out.push({ category: "below-minimum", description: `'${at}' is below the RANGE minimum ${s.minimum}`, input: setAt(base, segments, s.minimum - 1), violation: { instancePath: path, keyword: "minimum" } });
+          const bad = outsideBound(s.minimum, -1);
+          if (bad !== undefined) out.push({ category: "below-minimum", description: `'${at}' is below the RANGE minimum ${s.minimum}`, input: setAt(base, segments, bad), violation: { instancePath: path, keyword: "minimum" } });
         }
         if (s.maximum !== undefined) {
-          out.push({ category: "above-maximum", description: `'${at}' is above the RANGE maximum ${s.maximum}`, input: setAt(base, segments, s.maximum + 1), violation: { instancePath: path, keyword: "maximum" } });
+          const bad = outsideBound(s.maximum, 1);
+          if (bad !== undefined) out.push({ category: "above-maximum", description: `'${at}' is above the RANGE maximum ${s.maximum}`, input: setAt(base, segments, bad), violation: { instancePath: path, keyword: "maximum" } });
         }
         if (s.enum && s.enum.length > 0) {
-          const bad = Math.max(...s.enum) + 1;
+          const bad = outsideNumericEnum(s.enum);
           out.push({ category: "invalid-enum", description: `'${at}' is not one of ${s.enum.join(", ")}`, input: setAt(base, segments, bad), violation: { instancePath: path, keyword: "enum" } });
         }
         return;
@@ -305,7 +339,7 @@ export function generateScenarios(doc: IRDocument): ScenarioSuite {
     format: "apiforge-test-scenarios",
     version: 1,
     api: { name: doc.api.name, version: doc.api.version },
-    note: "Generated from the contract's intermediate representation. These scenarios describe inputs and expected outcomes; they have not been executed until a runner reports results.",
+    note: "Generated from the contract's intermediate representation. These scenarios describe inputs and expected outcomes; they have not been executed until a runner reports results. Numeric boundary scenarios are omitted when no finite JavaScript number can represent a value outside that bound.",
     scenarios,
   };
 }
