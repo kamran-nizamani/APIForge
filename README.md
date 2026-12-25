@@ -47,10 +47,10 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Monaco Ed
 
 ## Getting started
 
-Requires Node.js 20.9 or newer (developed with Node 22) and npm.
+Use Node.js 24 (the CI version) and npm.
 
 ```bash
-npm install        # also copies Monaco's assets into public/monaco (postinstall)
+npm ci             # installs the lockfile and copies Monaco assets (postinstall)
 npm run dev        # http://localhost:3000
 ```
 
@@ -69,6 +69,8 @@ The first visit creates a **Samples** project with three valid contracts (studen
 | `npm run test:e2e` | Playwright end-to-end tests against the production build (run `npm run build` first) |
 
 The first E2E run needs a browser: `npx playwright install chromium`. On Linux without root you may also need the system libraries listed by `npx playwright install-deps chromium`. See [docs/TESTING.md](docs/TESTING.md).
+
+The **Verify APIForge** GitHub Actions workflow runs the locked install, lint, typecheck, Vitest, build and Chromium E2E checks on pull requests and pushes to main. It does not deploy.
 
 ## Deploying to Vercel
 

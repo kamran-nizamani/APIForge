@@ -27,6 +27,10 @@ export LD_LIBRARY_PATH=$PWD/root/usr/lib/x86_64-linux-gnu
 
 That is how the suite was run for this release (WSL2, no root).
 
+## Continuous verification
+
+The [Verify APIForge workflow](../.github/workflows/verify.yml) uses Node 24 and `npm ci`, then runs lint, typecheck, Vitest, the production build and the complete Chromium suite against the build. It runs on pull requests to main, pushes to main and manual dispatch. It needs no app secrets or live service, uses read-only repository permissions, and never deploys. Vercel preview builds are separate from these test results.
+
 ## Suites
 
 | Folder | Kind | What it proves |
