@@ -275,3 +275,22 @@ test("mobile layout switches between editor, artifacts and problems", async ({ p
   const axe = await new AxeBuilder({ page }).exclude(".monaco-editor").analyze();
   expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical" || v.id.startsWith("duplicate-id")).map((v) => v.id)).toEqual([]);
 });
+
+test("malformed exponent highlights one lexical error and recompiles after correction", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  await setEditorText(page, VALID.replace("RANGE 1 TO 50", "RANGE 1e+ TO 50"));
+  await compile(page);
+  await page.getByRole("tab", { name: /Problems/ }).click();
+  const diagnostic = page.getByRole("button", { name: /error LEX003: Malformed number literal '1e\+'/ });
+  await expect(diagnostic).toHaveCount(1);
+  await expect(diagnostic).toBeVisible();
+  await expect(page.getByRole("button", { name: /error LEX001:/ })).toHaveCount(0);
+  await diagnostic.click();
+  await expect(page.locator('[data-testid="editor-container"] .active-line-number')).toHaveText("9");
+  await expect(page.getByText("No artifacts: compilation failed")).toBeVisible();
+  await setEditorText(page, VALID);
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
+  await expect(page.getByTestId("error-count")).toHaveText("0 errors");
+});

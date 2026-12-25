@@ -94,6 +94,31 @@ describe("lexer", () => {
     expect(tokenize("1e999").diagnostics[0].code).toBe("LEX003");
   });
 
+  it.each(["1e+", "1e-", "-2.5E+", "1E-abc", "1.e+2", "1.2.3e-4"])(
+    "reports the full malformed numeric literal %s once and resumes after it",
+    (literal) => {
+      const source = `API X\r\n  ${literal}, -3 // tail\r\nVERSION "1"`;
+      const { tokens, diagnostics, comments } = tokenize(source);
+      expect(diagnostics).toHaveLength(1);
+      expect(diagnostics[0]).toMatchObject({
+        code: "LEX003",
+        message: `Malformed number literal '${literal}'`,
+        location: {
+          start: { line: 2, column: 3, offset: 9 },
+          end: { line: 2, column: 3 + literal.length, offset: 9 + literal.length },
+        },
+      });
+      expect(tokens.map((t) => t.lexeme)).toEqual(["API", "X", ",", "-3", "VERSION", '"1"', ""]);
+      expect(comments.map((c) => c.text)).toEqual(["// tail"]);
+    },
+  );
+
+  it("keeps neighboring signed numbers and valid exponent signs separate", () => {
+    const { tokens, diagnostics } = tokenize("1e+2,-3 1e-2 1-2 1e+-3");
+    expect(diagnostics.map((d) => d.code)).toEqual(["LEX003"]);
+    expect(tokens.map((t) => t.lexeme)).toEqual(["1e+2", ",", "-3", "1e-2", "1", "-2", "-3", ""]);
+  });
+
   it("never throws on arbitrary input", () => {
     const junk = ["", "\u0000", "\"", "\\", "-", "😀", "}{][", "\"\\", "-x", "1e", "1e+"];
     for (const s of junk) expect(() => tokenize(s)).not.toThrow();

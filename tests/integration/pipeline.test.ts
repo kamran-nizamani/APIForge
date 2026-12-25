@@ -48,6 +48,22 @@ describe("full pipeline on bundled samples", () => {
     });
   }
 
+  it("blocks artifact generation and exposes one exact diagnostic for an incomplete exponent", () => {
+    const source = 'API T VERSION "1.0.0"\r\nENDPOINT E { METHOD POST PATH "/x" FIELD value NUMBER RANGE 1e+ TO 2 REQUIRED RESPONSE 200 }';
+    const result = compile(source);
+    expect(result.success).toBe(false);
+    expect(result.artifacts).toBeUndefined();
+    const lexical = result.diagnostics.filter(d => d.stage === "lexer");
+    expect(lexical.map(d => d.code)).toEqual(["LEX003"]);
+    const range = lexical[0].location!;
+    expect(source.slice(range.start.offset, range.end.offset)).toBe("1e+");
+    expect(result.stages[0].status).toBe("failed");
+    // Parser recovery intentionally still runs after lexical errors.
+    expect(result.stages[1].status).toBe("failed");
+    expect(result.stages.slice(2).every(stage => stage.status === "skipped")).toBe(true);
+    expect(result.tokens.some(token => token.lexeme === "TO")).toBe(true);
+  });
+
   it("reports the documented diagnostics for the invalid sample", () => {
     const broken = SAMPLES.find((s) => !s.valid)!;
     const result = compile(broken.source);
