@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import ts from "typescript";
 import {
+  compile,
   generateJsonSchema,
   generateOpenApi,
   generateScenarios,
@@ -181,6 +182,23 @@ describe("TypeScript generator", () => {
 
   it("type-checks with the TypeScript compiler in strict mode", () => {
     expect(typeCheck(code)).toEqual([]);
+  });
+
+  it.each([
+    ["escaped LF", 'release\\npreview', "release\npreview"],
+    ["escaped CR", 'release\\rpreview', "release\rpreview"],
+    ["Unicode line separator", "release\u2028preview", "release\u2028preview"],
+    ["Unicode paragraph separator", "release\u2029preview", "release\u2029preview"],
+  ])("keeps %s in version metadata out of generated TypeScript source lines", (_label, version, decoded) => {
+    const result = compile(`API Test VERSION "${version}"\nENDPOINT E { METHOD GET PATH "/" RESPONSE 200 }`);
+    expect(result.success).toBe(true);
+    expect(result.artifacts!.openapi.info.version).toBe(decoded);
+    const types = result.artifacts!.files.find((f) => f.id === "typescript")!.content;
+    const validators = result.artifacts!.files.find((f) => f.id === "validators")!.content;
+    expect(typeCheck(types)).toEqual([]);
+    expect(ts.transpileModule(validators, { reportDiagnostics: true }).diagnostics).toEqual([]);
+    expect(types.split(/\r\n|[\r\n\u2028\u2029]/)[1]).toBe("// Do not edit by hand: change the contract and recompile.");
+    expect(validators.split(/\r\n|[\r\n\u2028\u2029]/)[1]).toContain("// Runtime validators");
   });
 
   it("escapes comment terminators in descriptions", () => {
