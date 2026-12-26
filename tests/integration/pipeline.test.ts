@@ -48,6 +48,22 @@ describe("full pipeline on bundled samples", () => {
     });
   }
 
+  it("blocks artifact generation and exposes one exact diagnostic for an incomplete exponent", () => {
+    const source = 'API T VERSION "1.0.0"\r\nENDPOINT E { METHOD POST PATH "/x" FIELD value NUMBER RANGE 1e+ TO 2 REQUIRED RESPONSE 200 }';
+    const result = compile(source);
+    expect(result.success).toBe(false);
+    expect(result.artifacts).toBeUndefined();
+    const lexical = result.diagnostics.filter(d => d.stage === "lexer");
+    expect(lexical.map(d => d.code)).toEqual(["LEX003"]);
+    const range = lexical[0].location!;
+    expect(source.slice(range.start.offset, range.end.offset)).toBe("1e+");
+    expect(result.stages[0].status).toBe("failed");
+    // Parser recovery intentionally still runs after lexical errors.
+    expect(result.stages[1].status).toBe("failed");
+    expect(result.stages.slice(2).every(stage => stage.status === "skipped")).toBe(true);
+    expect(result.tokens.some(token => token.lexeme === "TO")).toBe(true);
+  });
+
   it("reports the documented diagnostics for the invalid sample", () => {
     const broken = SAMPLES.find((s) => !s.valid)!;
     const result = compile(broken.source);
@@ -142,6 +158,43 @@ describe("robustness", () => {
 describe("generated TypeScript artifacts compile together", () => {
   const dir = path.join(process.cwd(), "tests", ".tmp-generated");
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it("types + validators + schema type-check when model names collide with helper identifiers", () => {
+    fs.mkdirSync(dir, { recursive: true });
+    const source = `API Collision VERSION "1.0.0"
+MODEL Array { FIELD value STRING }
+MODEL Record { FIELD value STRING }
+MODEL Ajv2020 { FIELD value STRING }
+MODEL addFormats { FIELD value STRING }
+MODEL schema { FIELD value STRING }
+MODEL ajv { FIELD value STRING }
+MODEL BUNDLE_ID { FIELD value STRING }
+MODEL ContractTypes { FIELD value STRING }
+MODEL validateArray { FIELD value STRING }
+ENDPOINT Inspect {
+  METHOD POST PATH "/inspect"
+  FIELD arrayModel Array
+  FIELD recordModel Record
+  FIELD ajvModel Ajv2020
+  FIELD formatsModel addFormats
+  FIELD schemaModel schema
+  FIELD instanceModel ajv
+  FIELD bundleModel BUNDLE_ID
+  FIELD typesModel ContractTypes
+  FIELD validatorModel validateArray
+  FIELD items ARRAY OF OBJECT { FIELD value STRING }
+  FIELD empty OBJECT {}
+  RESPONSE 200 ARRAY { FIELD value STRING }
+}`;
+    const result = compileOk(source);
+    for (const f of result.artifacts!.files) fs.writeFileSync(path.join(dir, f.fileName), f.content);
+    const files = result.artifacts!.files.filter((f) => f.fileName.endsWith(".ts")).map((f) => path.join(dir, f.fileName));
+    const program = ts.createProgram(files, {
+      strict: true, noEmit: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler, resolveJsonModule: true, esModuleInterop: true, skipLibCheck: true, types: [],
+    });
+    expect(ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))).toEqual([]);
+  });
 
   it("types + validators + schema type-check against real ajv typings", () => {
     fs.mkdirSync(dir, { recursive: true });

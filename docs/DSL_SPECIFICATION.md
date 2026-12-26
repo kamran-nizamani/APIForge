@@ -169,7 +169,7 @@ A constraint on an incompatible type is SEM003. Declaring the same constraint tw
 
 **Arrays:** on an `ARRAY OF T` field, `MIN_ITEMS`/`MAX_ITEMS` (and `DESCRIPTION`, `REQUIRED`, `OPTIONAL`) apply to the array; every other constraint applies to the elements. Example: `FIELD tags ARRAY OF STRING MAX_ITEMS 5 MAX_LENGTH 16` — at most 5 tags, each at most 16 characters.
 
-**Limits:** the length and item limits above exist so generated examples and test data stay bounded. A schema may nest at most 32 `OBJECT`/`ARRAY` levels, counting the request/response object itself and levels reached through `MODEL` references: deeper type syntax is PAR007, deeper schemas are SEM025.
+**Limits:** the length and item limits above exist so generated examples and test data stay bounded. A schema may nest at most 32 `OBJECT`/`ARRAY` levels, counting the request/response object itself and levels reached through `MODEL` references: deeper type syntax is PAR007, deeper schemas are SEM025. Automatic examples and scenarios also have generation-only work budgets: 250,000 units per example and 2,000,000 across a suite (at least 16 per JSON value plus key/text length, including repeated clones and scenario metadata). If the budget is exceeded, generation fails with GEN001 and no partial artifact bundle. This does not make the contract syntactically or semantically invalid; reduce generated payload sizes or split the contract. These are conservative work limits, not exact byte or memory measures.
 
 **Reserved identifier:** `__proto__` may not be used as any name (SEM026); it would be lost when the contract is turned into JavaScript objects. Other names that exist on `Object.prototype` (`constructor`, `toString`, …) are ordinary names: generated validators use Ajv's `ownProperties` option so inherited members never count as present properties.
 
@@ -242,7 +242,7 @@ Every diagnostic has a code, severity, stage, message, and — for source-relate
 | `RANGE a TO b` | `minimum: a`, `maximum: b` | `number` + `@minimum`/`@maximum` |
 | `MIN_LENGTH`/`MAX_LENGTH` | `minLength`/`maxLength` | JSDoc |
 | `ENUM` | `enum` | union of literals |
-| `ARRAY OF T` | `type: array`, `items` | `T[]` / `Array<{...}>` |
+| `ARRAY OF T` | `type: array`, `items` | `T[]` / `({...})[]` |
 | `MODEL M` | `#/components/schemas/M` / `#/$defs/M` | `interface M` |
 | request FIELDs | `requestBody` (`required: true`, even when every field is optional) → `<Endpoint>Request` | `interface <Endpoint>Request` |
 | PARAM / QUERY | OpenAPI `parameters`; JSON Schema `<Endpoint>Parameters` | `<Endpoint>PathParams` / `<Endpoint>QueryParams` |
