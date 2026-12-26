@@ -52,7 +52,8 @@ export function tsType(schema: IRSchema, depth = 0): string {
     case "array": {
       const inner = tsType(schema.items, depth);
       const needsParens = inner.includes("|") || inner.startsWith("{");
-      return schema.items.kind === "object" ? `Array<${inner}>` : needsParens ? `(${inner})[]` : `${inner}[]`;
+      // Native array syntax cannot be shadowed by a model named Array.
+      return needsParens ? `(${inner})[]` : `${inner}[]`;
     }
     case "object":
       return objectBody(schema, depth);
@@ -60,7 +61,7 @@ export function tsType(schema: IRSchema, depth = 0): string {
 }
 
 function objectBody(schema: IRObjectSchema, depth: number): string {
-  if (schema.properties.length === 0) return "Record<string, never>";
+  if (schema.properties.length === 0) return "{ [key: string]: never }";
   const pad = INDENT.repeat(depth + 1);
   const lines = schema.properties.map((p) => {
     const doc = jsDoc(docLines(p.schema), pad);

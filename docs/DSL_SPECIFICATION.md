@@ -242,7 +242,7 @@ Every diagnostic has a code, severity, stage, message, and — for source-relate
 | `RANGE a TO b` | `minimum: a`, `maximum: b` | `number` + `@minimum`/`@maximum` |
 | `MIN_LENGTH`/`MAX_LENGTH` | `minLength`/`maxLength` | JSDoc |
 | `ENUM` | `enum` | union of literals |
-| `ARRAY OF T` | `type: array`, `items` | `T[]` / `Array<{...}>` |
+| `ARRAY OF T` | `type: array`, `items` | `T[]` / `({...})[]` |
 | `MODEL M` | `#/components/schemas/M` / `#/$defs/M` | `interface M` |
 | request FIELDs | `requestBody` (`required: true`, even when every field is optional) → `<Endpoint>Request` | `interface <Endpoint>Request` |
 | PARAM / QUERY | OpenAPI `parameters`; JSON Schema `<Endpoint>Parameters` | `<Endpoint>PathParams` / `<Endpoint>QueryParams` |

@@ -22,7 +22,8 @@ export function generateValidators(doc: IRDocument): string {
     `import schema from "./${slug}.schema.json";`,
   ];
   if (typed.size > 0) {
-    lines.push(`import type { ${[...typed].join(", ")} } from "./${slug}.types";`);
+    // Namespace imports avoid collisions with runtime helpers and validator names.
+    lines.push(`import type * as ContractTypes from "./${slug}.types";`);
   }
   lines.push(
     "",
@@ -36,7 +37,7 @@ export function generateValidators(doc: IRDocument): string {
   );
 
   for (const n of named) {
-    const generic = typed.has(n.name) ? `<${n.name}>` : "";
+    const generic = typed.has(n.name) ? `<ContractTypes.${n.name}>` : "";
     lines.push(`export const validate${n.name} = ajv.compile${generic}({ $ref: \`\${BUNDLE_ID}#/$defs/${n.name}\` });`);
   }
   if (named.length === 0) lines.push("// The contract declares no schemas, so there is nothing to validate.");

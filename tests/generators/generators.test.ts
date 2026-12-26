@@ -169,7 +169,7 @@ describe("TypeScript generator", () => {
     expect(code).toMatch(/\n  role\?: "admin" \| "student" \| "teacher";/);
     expect(code).toMatch(/\n  tags\?: string\[\];/);
     expect(code).toMatch(/\n  address: \{\n    city: string;\n  \};/);
-    expect(code).toContain("export type ListStudentsResponse200 = Array<{");
+    expect(code).toContain("export type ListStudentsResponse200 = ({");
     expect(code).toContain("export interface GetStudentPathParams {\n  studentId: string;\n}");
     expect(code).toContain("export interface GetStudentQueryParams {\n  verbose?: boolean;\n}");
     expect(code).toContain('CreateStudent: { method: "POST", path: "/students" },');
@@ -214,7 +214,8 @@ describe("validators generator", () => {
     const code = generateValidators(doc);
     expect(code).toContain('import Ajv2020 from "ajv/dist/2020";');
     expect(code).toContain('import schema from "./test.schema.json";');
-    expect(code).toContain("export const validateCreateStudentRequest = ajv.compile<CreateStudentRequest>({ $ref: `${BUNDLE_ID}#/$defs/CreateStudentRequest` });");
+    expect(code).toContain('import type * as ContractTypes from "./test.types";');
+    expect(code).toContain("export const validateCreateStudentRequest = ajv.compile<ContractTypes.CreateStudentRequest>({ $ref: `${BUNDLE_ID}#/$defs/CreateStudentRequest` });");
     expect(code).toContain("export const validateGetStudentParameters = ajv.compile({ $ref: `${BUNDLE_ID}#/$defs/GetStudentParameters` });");
     expect(ts.transpileModule(code, { reportDiagnostics: true }).diagnostics).toEqual([]);
   });
