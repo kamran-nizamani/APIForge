@@ -165,6 +165,8 @@ All objects are **closed**: properties not declared in the contract are rejected
 | `ENUM [v, ...]` | STRING, INTEGER, NUMBER | value must be one of the list | non-empty, no duplicates, literal type matches, integers for INTEGER, every value satisfies the field's other constraints (SEM009) |
 | `DESCRIPTION "..."` | fields, parameters | documentation | once (SEM017) |
 
+For EMAIL enums, each listed string must satisfy the same full ajv-formats email validator used by the generated runtime validators; invalid values are SEM009 at the literal. This checks syntax, not address existence or deliverability.
+
 A constraint on an incompatible type is SEM003. Declaring the same constraint twice is SEM017.
 
 **Arrays:** on an `ARRAY OF T` field, `MIN_ITEMS`/`MAX_ITEMS` (and `DESCRIPTION`, `REQUIRED`, `OPTIONAL`) apply to the array; every other constraint applies to the elements. Example: `FIELD tags ARRAY OF STRING MAX_ITEMS 5 MAX_LENGTH 16` — at most 5 tags, each at most 16 characters.
