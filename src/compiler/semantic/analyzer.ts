@@ -1,3 +1,5 @@
+import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
+import addFormats from "ajv-formats";
 import type {
   ConstraintNode,
   EndpointNode,
@@ -123,7 +125,17 @@ export const MAX_MIN_ITEMS = 100;
 export const MAX_ITEMS_LIMIT = 10000;
 export const MIN_EMAIL_LENGTH = 6;
 
-const SIMPLE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Use the same full ajv-formats email check as RuntimeValidator and the
+// exported validators, not a looser approximation. Compile once on demand.
+let emailValidator: ValidateFunction<string> | undefined;
+function validEmail(value: string): boolean {
+  if (!emailValidator) {
+    const ajv = new Ajv2020({ strict: true });
+    addFormats(ajv, ["email"]);
+    emailValidator = ajv.compile<string>({ type: "string", format: "email" });
+  }
+  return emailValidator(value);
+}
 
 function constraintLabel(c: ConstraintNode): string {
   switch (c.type) {
@@ -738,7 +750,7 @@ export class SemanticAnalyzer {
         if ((bounds.minLength !== undefined && len < bounds.minLength) || (bounds.maxLength !== undefined && len > bounds.maxLength)) {
           this.report("SEM009", `ENUM value "${v.value}" violates the declared length constraints`, v.location, { context: ctx });
         }
-        if (bounds.isEmail && !SIMPLE_EMAIL.test(v.value)) {
+        if (bounds.isEmail && !validEmail(v.value)) {
           this.report("SEM009", `ENUM value "${v.value}" is not an email address`, v.location, { context: ctx });
         }
       } else {
