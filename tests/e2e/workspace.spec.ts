@@ -60,6 +60,26 @@ test("loads the workspace with a sample project", async ({ page }) => {
   expect(external).toEqual([]);
 });
 
+test("rejects an EMAIL enum that runtime validation would reject, then compiles the correction", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  const invalid = `API T VERSION "1.0.0"
+ENDPOINT E { METHOD POST PATH "/x" FIELD e STRING EMAIL ENUM ["a..b@example.com"] REQUIRED RESPONSE 200 }`;
+  await setEditorText(page, invalid);
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Failed/);
+  await page.getByRole("tab", { name: /Problems/ }).click();
+  await expect(page.getByRole("button", { name: /error SEM009:.*not an email address/ })).toBeVisible();
+  await expect(page.getByText("No artifacts: compilation failed")).toBeVisible();
+
+  await setEditorText(page, invalid.replace("a..b@example.com", "a.b@example.com"));
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
+  await page.getByRole("tab", { name: "Tests" }).click();
+  await page.getByTestId("run-scenarios").click();
+  await expect(page.getByTestId("scenario-summary")).toHaveText(/Executed: (\d+)\/\1 passed/);
+});
+
 test("edit, compile, diagnose a syntax error, fix it, recompile, download", async ({ page }) => {
   await page.goto("/workspace");
   await waitForEditor(page);
