@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   STORAGE_KEY,
   createDefaultWorkspace,
@@ -14,6 +14,7 @@ import { SAMPLES } from "@/config/samples";
 import { LIMITS, nameSchema } from "@/lib/storage/schema";
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.restoreAllMocks());
 
 describe("workspace storage", () => {
   it("creates a sample workspace on first visit", () => {
@@ -34,6 +35,21 @@ describe("workspace storage", () => {
     expect(result.status.state).toBe("error");
     expect(localStorage.getItem(result.recoveredBackupKey!)).toContain('"id":1');
     expect(result.data.projects).toHaveLength(1);
+  });
+
+  it("does not claim a recovery backup exists when its write fails", () => {
+    const raw = '{"invalid":"original"}';
+    localStorage.setItem(STORAGE_KEY, raw);
+    const set = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith(STORAGE_KEY + ".unreadable-")) throw new DOMException("full", "QuotaExceededError");
+      set.call(this, key, value);
+    });
+    const result = loadWorkspace();
+    expect(result.status).toMatchObject({ state: "unavailable", message: expect.stringContaining("could not be backed up") });
+    expect(result.recoveredBackupKey).toBeUndefined();
+    expect(result.firstVisit).toBeUndefined();
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
   });
 
   it("repairs dangling active ids", () => {
