@@ -10,6 +10,7 @@ export type StorageStatus =
 
 /** Outcome of a save: a storage status, or "invalid" when the data breaks a limit and was not written. */
 export type SaveResult = StorageStatus | { state: "invalid"; message: string };
+export type MemoryOnlyStatus = Extract<StorageStatus, { state: "unavailable" }>;
 
 export function newId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -39,6 +40,8 @@ function getStorage(): Storage | null {
 export interface LoadResult {
   data: WorkspaceData;
   status: StorageStatus;
+  /** True only after confirming that no stored workspace exists. */
+  firstVisit?: boolean;
   /** Set when stored data existed but was unreadable; the raw value is preserved under this key. */
   recoveredBackupKey?: string;
 }
@@ -49,11 +52,19 @@ export function loadWorkspace(): LoadResult {
   if (!storage) {
     return {
       data: createDefaultWorkspace(),
-      status: { state: "unavailable", message: "Browser storage is unavailable (private mode or blocked site data). Changes will be lost when you close this tab." },
+      status: { state: "unavailable", message: "Browser storage is unavailable (private mode or blocked site data). Changes are kept in memory for this session. Export before reloading to retry storage." },
     };
   }
-  const raw = storage.getItem(STORAGE_KEY);
-  if (raw === null) return { data: createDefaultWorkspace(), status: { state: "ready" } };
+  let raw: string | null;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    return {
+      data: createDefaultWorkspace(),
+      status: { state: "unavailable", message: "Saved workspace could not be read. Changes are kept in memory only; export before reloading to retry storage." },
+    };
+  }
+  if (raw === null) return { data: createDefaultWorkspace(), status: { state: "ready" }, firstVisit: true };
 
   let parsed: unknown;
   try {
@@ -67,7 +78,10 @@ export function loadWorkspace(): LoadResult {
     try {
       storage.setItem(backupKey, raw);
     } catch {
-      /* quota: backup is best effort */
+      return {
+        data: createDefaultWorkspace(),
+        status: { state: "unavailable", message: "Saved workspace was unreadable and could not be backed up. The original is untouched. Changes are kept in memory only; export before reloading to retry storage." },
+      };
     }
     return {
       data: createDefaultWorkspace(),
@@ -99,9 +113,10 @@ function describeIssue(data: WorkspaceData, issue: { path: PropertyKey[]; messag
  * Validates and persists the workspace. Data that violates a limit is never
  * written, so a later load cannot reject (and set aside) the whole workspace.
  */
-export function saveWorkspace(data: WorkspaceData): SaveResult {
+export function saveWorkspace(data: WorkspaceData, memoryOnly?: MemoryOnlyStatus): SaveResult {
   const valid = workspaceSchema.safeParse(data);
   if (!valid.success) return { state: "invalid", message: describeIssue(data, valid.error.issues[0]) };
+  if (memoryOnly) return memoryOnly;
   const storage = getStorage();
   if (!storage) return { state: "unavailable", message: "Browser storage is unavailable. Changes are kept in memory only." };
   try {
