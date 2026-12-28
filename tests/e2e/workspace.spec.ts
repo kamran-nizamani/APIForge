@@ -264,6 +264,34 @@ test("export and re-import a project", async ({ page }) => {
   await expect(page.getByText(/Import failed: Not an APIForge project file at project\.files\.0\.content/)).toBeVisible();
 });
 
+test("maximum-length project imports and file duplicates stay distinct after reload", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  const projectName = "P".repeat(64);
+  const fileName = `${"F".repeat(59)}.apif`;
+  const copyName = `${"F".repeat(55)} (2).apif`;
+  const importFile = {
+    name: "long-names.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ format: "apiforge-project", version: 1, project: {
+      name: projectName, files: [{ name: fileName, content: VALID }],
+    } })),
+  };
+  const activeProject = page.getByLabel("Active project").locator("option:checked");
+  await page.getByTestId("import-input").setInputFiles(importFile);
+  await expect(activeProject).toHaveText(projectName);
+  await page.getByTestId("import-input").setInputFiles(importFile);
+  await expect(activeProject).toHaveText(`${"P".repeat(60)} (2)`);
+  await page.getByRole("button", { name: `Duplicate ${fileName}`, exact: true }).click();
+  await expect(page.getByTestId("active-file-name")).toHaveText(copyName);
+  await page.reload();
+  await waitForEditor(page);
+  await expect(activeProject).toHaveText(`${"P".repeat(60)} (2)`);
+  await expect(page.getByTestId("active-file-name")).toHaveText(copyName);
+  await expect(page.getByRole("list", { name: "Contract files" }).getByText(fileName, { exact: true })).toBeVisible();
+  await expect(page.locator('[data-testid="editor-container"] .view-lines')).toContainText("API Library");
+});
+
 test("theme preference persists after reload", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/workspace");
