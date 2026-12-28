@@ -361,3 +361,28 @@ test("malformed exponent highlights one lexical error and recompiles after corre
   await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
   await expect(page.getByTestId("error-count")).toHaveText("0 errors");
 });
+
+
+test("failed recovery backup preserves the original bytes when selecting and saving samples", async ({ page }) => {
+  const key = "apiforge.workspace.v1";
+  const raw = '{"version":1,"projects":[{"name":"unreadable-original"}]}';
+  await page.addInitScript(({ key, raw }) => {
+    localStorage.setItem(key, raw);
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name.startsWith(key + ".unreadable-")) throw new DOMException("full", "QuotaExceededError");
+      set.call(this, name, value);
+    };
+  }, { key, raw });
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  await page.getByRole("button", { name: "Add sample contract" }).click();
+  await page.getByRole("button", { name: /Authentication/ }).click();
+  await expect(page.getByTestId("active-file-name")).toHaveText("auth (2).apif");
+  await waitForEditor(page);
+  await setEditorText(page, VALID);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe(raw);
+  await expect(page.getByRole("alert").filter({ hasText: "could not be backed up" })).toBeVisible();
+  await expect(page.getByTestId("save-state")).toContainText("In memory only");
+});
