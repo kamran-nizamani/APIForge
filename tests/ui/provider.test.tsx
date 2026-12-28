@@ -90,6 +90,59 @@ describe("WorkspaceProvider", () => {
     expect(ws().getSource(file.id)).toBe("local draft");
   });
 
+  it("keeps unreadable original bytes when the recovery backup fails", () => {
+    const raw = '{"version":1,"projects":[{"name":"unreadable-original"}]}';
+    localStorage.setItem(STORAGE_KEY, raw);
+    const set = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith(STORAGE_KEY + ".unreadable-")) throw new DOMException("full", "QuotaExceededError");
+      set.call(this, key, value);
+    });
+    const ws = mount();
+    // Even if storage becomes writable later in the session, the examples
+    // must not silently replace the original unreadable workspace.
+    spy.mockRestore();
+    act(() => ws().selectFile(ws().activeProject!.files[1].id));
+    act(() => { expect(ws().createFile("temporary.apif")).toEqual({ ok: true }); });
+    expect(ws().activeFile!.name).toBe("temporary.apif");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+    expect(ws().storage).toMatchObject({ state: "unavailable", message: expect.stringContaining("could not be backed up") });
+    act(() => ws().updateDraft(ws().activeFile!.id, "x".repeat(600 * 1024)));
+    act(() => { expect(ws().saveFile(ws().activeFile!.id).ok).toBe(false); });
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it("does not overwrite storage after an initial workspace read fails", () => {
+    const raw = '{"version":1,"projects":[]}';
+    localStorage.setItem(STORAGE_KEY, raw);
+    const get = Storage.prototype.getItem;
+    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key === STORAGE_KEY) throw new DOMException("blocked", "SecurityError");
+      return get.call(this, key);
+    });
+    const ws = mount();
+    spy.mockRestore();
+    expect(ws().hydrated).toBe(true);
+    expect(ws().storage.state).toBe("unavailable");
+    act(() => { expect(ws().createFile("memory.apif")).toEqual({ ok: true }); });
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it("does not seed samples if a second first-visit storage read fails", () => {
+    const get = Storage.prototype.getItem;
+    let reads = 0;
+    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key === STORAGE_KEY && ++reads === 2) throw new DOMException("blocked", "SecurityError");
+      return get.call(this, key);
+    });
+    const ws = mount();
+    spy.mockRestore();
+    expect(ws().storage.state).toBe("unavailable");
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    act(() => { expect(ws().createFile("memory.apif")).toEqual({ ok: true }); });
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
   it("works in memory when storage is unavailable", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("blocked");
