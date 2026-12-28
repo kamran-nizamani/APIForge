@@ -11,6 +11,7 @@ import {
   validateName,
 } from "@/lib/storage/workspace-storage";
 import { SAMPLES } from "@/config/samples";
+import { LIMITS, nameSchema } from "@/lib/storage/schema";
 
 beforeEach(() => localStorage.clear());
 
@@ -97,5 +98,40 @@ describe("audit regressions: storage limits are enforced before writing (F7)", (
     const data = createDefaultWorkspace();
     const many = { ...data, projects: Array.from({ length: 101 }, (_, i) => ({ ...data.projects[0], id: `p${i}`, name: `P${i}` })) };
     expect(saveWorkspace(many)).toMatchObject({ state: "invalid", message: expect.stringContaining("at most 100 projects") });
+  });
+});
+
+describe("bounded duplicate names", () => {
+  it("reserves room for the sequence suffix before truncating a long name", () => {
+    const name = "P".repeat(63);
+    expect(uniqueName(name, [name])).toBe(`${"P".repeat(60)} (2)`);
+  });
+
+  it("terminates at the exact limit and keeps the complete suffix across collisions", () => {
+    const name = "P".repeat(LIMITS.nameLength);
+    const existing = [name, ...Array.from({ length: 8 }, (_, i) => `${"P".repeat(60)} (${i + 2})`)];
+    expect(uniqueName(name, existing)).toBe(`${"P".repeat(59)} (10)`);
+  });
+
+  it("preserves ordinary file extensions and returns a valid name even for an unusually long extension", () => {
+    const name = `${"F".repeat(59)}.apif`;
+    expect(uniqueName(name, [name])).toBe(`${"F".repeat(55)} (2).apif`);
+    const unusual = `A.${"x".repeat(62)}`;
+    const copy = uniqueName(unusual, [unusual]);
+    expect(copy).toHaveLength(LIMITS.nameLength);
+    expect(copy).toMatch(/^A \(2\)\./);
+    expect(nameSchema.parse(copy)).toBe(copy);
+    expect(uniqueName(unusual, [unusual, copy])).not.toBe(copy);
+  });
+
+  it("imports a duplicate max-length project without altering its content", () => {
+    const project = createDefaultWorkspace().projects[0];
+    project.name = "P".repeat(LIMITS.nameLength);
+    const result = importProject(exportProject(project), [project.name]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.project.name).toBe(`${"P".repeat(60)} (2)`);
+      expect(result.project.files.map(f => f.content)).toEqual(project.files.map(f => f.content));
+    }
   });
 });
