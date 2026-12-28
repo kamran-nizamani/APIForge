@@ -166,12 +166,18 @@ export function importProject(text: string, existingNames: readonly string[]): I
 
 /** Returns `name`, or `name (2)`, `name (3)`... avoiding existing names. */
 export function uniqueName(name: string, existing: readonly string[]): string {
-  if (!existing.includes(name)) return name;
+  const taken = new Set(existing);
+  if (!taken.has(name)) return name;
   const dot = name.lastIndexOf(".");
   const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
   for (let i = 2; ; i++) {
-    const candidate = `${stem} (${i})${ext}`.slice(0, LIMITS.nameLength);
-    if (!existing.includes(candidate)) return candidate;
+    const suffix = ` (${i})`;
+    // Reserve the complete suffix and at least one stem character first.
+    // Truncating the finished name can remove the suffix and repeat forever.
+    const extension = ext.slice(0, LIMITS.nameLength - suffix.length - 1).trimEnd();
+    const prefix = stem.slice(0, LIMITS.nameLength - suffix.length - extension.length).trimEnd();
+    const candidate = `${prefix}${suffix}${extension}`;
+    if (!taken.has(candidate)) return candidate;
   }
 }
 
