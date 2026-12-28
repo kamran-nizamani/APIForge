@@ -16,6 +16,7 @@ import {
   uniqueName,
   validateName,
   type StorageStatus,
+  type MemoryOnlyStatus,
 } from "@/lib/storage/workspace-storage";
 
 export interface HistoryEntry {
@@ -109,6 +110,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const dataRef = useRef(data);
   const draftsRef = useRef(drafts);
   const editorRef = useRef<EditorBridge | null>(null);
+  // Do not persist the sample fallback over data we could not safely load.
+  const memoryOnlyRef = useRef<MemoryOnlyStatus | undefined>(undefined);
 
   // ---------------------------------------------------------------- notices
   const dismissNotice = useCallback((id: string) => setNotices((n) => n.filter((x) => x.id !== id)), []);
@@ -128,11 +131,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // Hydrating from browser storage must happen after mount (storage is unavailable during SSR).
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setData(loaded.data);
+    memoryOnlyRef.current = loaded.status.state === "unavailable" ? loaded.status : undefined;
     setStorage(loaded.status);
     setHydrated(true);
-    if (loaded.status.state === "ready" && !localStorage.getItem(STORAGE_KEY)) {
-      const saved = saveWorkspace(loaded.data);
-      if (saved.state !== "invalid") setStorage(saved);
+    if (loaded.firstVisit) {
+      // Recheck before seeding. A failed read or a newly appeared workspace
+      // means we cannot safely replace the storage with samples.
+      let absent = false;
+      try {
+        absent = localStorage.getItem(STORAGE_KEY) === null;
+      } catch {
+        // Keep the fallback in memory, not on disk.
+      }
+      if (!absent) {
+        const status: MemoryOnlyStatus = { state: "unavailable", message: "Saved workspace could not be confirmed empty. Changes are kept in memory only; export before reloading to retry storage." };
+        memoryOnlyRef.current = status;
+        setStorage(status);
+      } else {
+        const saved = saveWorkspace(loaded.data);
+        if (saved.state !== "invalid") setStorage(saved);
+      }
     }
   }, []);
 
@@ -140,7 +158,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // overwrite it. Local selection and unsaved drafts (kept separately) are preserved.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== STORAGE_KEY || e.newValue === null) return;
+      if (memoryOnlyRef.current || e.key !== STORAGE_KEY || e.newValue === null) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(e.newValue);
@@ -167,7 +185,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
    */
   const commit = useCallback((next: WorkspaceData, persist: "required" | "best-effort" = "required"): { ok: true } | { ok: false; error: string } => {
     const normalised = normalise(next);
-    const status = saveWorkspace(normalised);
+    const status = saveWorkspace(normalised, memoryOnlyRef.current);
     if (status.state === "invalid") return { ok: false, error: status.message };
     setStorage(status);
     if (status.state === "error" && persist === "required") return { ok: false, error: status.message };
