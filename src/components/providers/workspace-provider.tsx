@@ -109,6 +109,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const dataRef = useRef(data);
   const draftsRef = useRef(drafts);
+  // Each dirty draft is bound to the saved content from which editing began.
+  const draftBasesRef = useRef(new Map<string, string>());
   const editorRef = useRef<EditorBridge | null>(null);
   // Do not persist the sample fallback over data we could not safely load.
   const memoryOnlyRef = useRef<MemoryOnlyStatus | undefined>(undefined);
@@ -123,6 +125,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [dismissNotice],
   );
+
+  const setDraftsBoth = useCallback((updater: (d: Record<string, string>) => Record<string, string>) => {
+    draftsRef.current = updater(draftsRef.current);
+    setDrafts(draftsRef.current);
+  }, []);
+
+  const clearDraft = useCallback((id: string) => {
+    draftBasesRef.current.delete(id);
+    setDraftsBoth((d) => {
+      if (d[id] === undefined) return d;
+      const next = { ...d };
+      delete next[id];
+      return next;
+    });
+  }, [setDraftsBoth]);
 
   // ---------------------------------------------------------------- hydration
   useEffect(() => {
@@ -169,12 +186,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!result.success) return;
       const current = dataRef.current;
       const next = normalise({ ...result.data, activeProjectId: current.activeProjectId, activeFileId: current.activeFileId });
+      // If the other tab saved exactly our draft, it is now clean. Otherwise
+      // retain the local draft and its original base for the save guard.
+      for (const f of next.projects.flatMap((p) => p.files)) {
+        if (draftsRef.current[f.id] === f.content) clearDraft(f.id);
+      }
       dataRef.current = next;
       setData(next);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [clearDraft]);
 
   /**
    * Validates and persists a new workspace snapshot, then applies it.
@@ -194,10 +216,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return { ok: true };
   }, []);
 
-  const setDraftsBoth = useCallback((updater: (d: Record<string, string>) => Record<string, string>) => {
-    draftsRef.current = updater(draftsRef.current);
-    setDrafts(draftsRef.current);
-  }, []);
 
   // Warn before leaving with unsaved edits.
   const anyDirty = useMemo(() => {
@@ -276,6 +294,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [commit]);
 
   const forgetFiles = useCallback((ids: string[]) => {
+    for (const id of ids) draftBasesRef.current.delete(id);
     setDraftsBoth((dr) => {
       const next = { ...dr };
       for (const id of ids) delete next[id];
@@ -372,13 +391,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [commit, forgetFiles]);
 
   const updateDraft = useCallback((fileId: string, content: string) => {
+    const found = findFile(fileId);
+    if (!found) return;
+    if (content === found.file.content) {
+      clearDraft(fileId);
+      return;
+    }
+    if (!draftBasesRef.current.has(fileId)) draftBasesRef.current.set(fileId, found.file.content);
     setDraftsBoth((d) => ({ ...d, [fileId]: content }));
-  }, [setDraftsBoth]);
+  }, [clearDraft, setDraftsBoth]);
 
   const saveFile = useCallback((fileId: string): Result => {
     const found = findFile(fileId);
     if (!found) return { ok: false, error: "File not found" };
     const content = editorRef.current?.fileId === fileId ? editorRef.current.getValue() : getSource(fileId);
+    if (content !== found.file.content && draftBasesRef.current.get(fileId) !== found.file.content) {
+      return { ok: false, error: "This file changed in another tab. Your local draft is kept; duplicate the file to save a separate copy." };
+    }
     const d = dataRef.current;
     const now = Date.now();
     const r = commit({
@@ -388,10 +417,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ),
     });
     if (!r.ok) return r;
-    setDraftsBoth((dr) => ({ ...dr, [fileId]: content }));
+    clearDraft(fileId);
     setLastSavedAt((s) => ({ ...s, [fileId]: now }));
     return { ok: true };
-  }, [commit, getSource, setDraftsBoth]);
+  }, [clearDraft, commit, getSource]);
 
   // ---------------------------------------------------------------- compile
   const compileActive = useCallback(async (): Promise<CompilationResult | null> => {
