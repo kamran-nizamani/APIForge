@@ -90,6 +90,67 @@ describe("WorkspaceProvider", () => {
     expect(ws().getSource(file.id)).toBe("local draft");
   });
 
+  it("rejects a save when another tab changed the same dirty file, retaining both versions", () => {
+    const ws = mount();
+    const file = ws().activeFile!;
+    act(() => ws().updateDraft(file.id, "local draft"));
+    const other = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+    other.projects[0].files[0].content = "other tab draft";
+    const raw = JSON.stringify(other);
+    localStorage.setItem(STORAGE_KEY, raw);
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY, newValue: raw })));
+    expect(ws().getSource(file.id)).toBe("local draft");
+    let r: { ok: boolean; error?: string } = { ok: true };
+    act(() => { r = ws().saveFile(file.id); });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("changed in another tab") });
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+    expect(ws().isDirty(file.id)).toBe(true);
+    act(() => ws().updateDraft(file.id, "local continued"));
+    act(() => { expect(ws().saveFile(file.id).ok).toBe(false); });
+    act(() => { expect(ws().duplicateFile(file.id).ok).toBe(true); });
+    expect(ws().activeFile?.content).toBe("local continued");
+    expect(ws().activeProject?.files.find(f => f.id === file.id)?.content).toBe("other tab draft");
+  });
+
+  it("adopts remote changes after a clean local save, without manufacturing a stale draft", () => {
+    const ws = mount();
+    const file = ws().activeFile!;
+    act(() => ws().updateDraft(file.id, "saved locally"));
+    act(() => { expect(ws().saveFile(file.id).ok).toBe(true); });
+    const other = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+    other.projects[0].files[0].content = "new remote content";
+    const raw = JSON.stringify(other);
+    localStorage.setItem(STORAGE_KEY, raw);
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY, newValue: raw })));
+    expect(ws().getSource(file.id)).toBe("new remote content");
+    expect(ws().isDirty(file.id)).toBe(false);
+    act(() => ws().updateDraft(file.id, "next local edit"));
+    act(() => { expect(ws().saveFile(file.id).ok).toBe(true); });
+    expect(ws().activeFile?.content).toBe("next local edit");
+  });
+
+  it("permits a dirty save after unrelated tab changes and resets the base when another tab saves the same draft", () => {
+    const ws = mount();
+    const file = ws().activeFile!;
+    const external = (patch: (data: ReturnType<typeof ws>["data"]) => void) => {
+      const other = JSON.parse(localStorage.getItem(STORAGE_KEY)!);
+      patch(other);
+      const raw = JSON.stringify(other);
+      localStorage.setItem(STORAGE_KEY, raw);
+      act(() => window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY, newValue: raw })));
+    };
+    act(() => ws().updateDraft(file.id, "first local edit"));
+    external(d => { d.projects[0].files[1].content = "separate file"; });
+    act(() => { expect(ws().saveFile(file.id).ok).toBe(true); });
+    expect(ws().activeProject!.files[1].content).toBe("separate file");
+    act(() => ws().updateDraft(file.id, "matching edit"));
+    external(d => { d.projects[0].files[0].content = "matching edit"; });
+    expect(ws().isDirty(file.id)).toBe(false);
+    act(() => ws().updateDraft(file.id, "next edit"));
+    act(() => { expect(ws().saveFile(file.id).ok).toBe(true); });
+    expect(ws().activeFile?.content).toBe("next edit");
+  });
+
   it("keeps unreadable original bytes when the recovery backup fails", () => {
     const raw = '{"version":1,"projects":[{"name":"unreadable-original"}]}';
     localStorage.setItem(STORAGE_KEY, raw);
