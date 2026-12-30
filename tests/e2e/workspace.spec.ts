@@ -80,6 +80,30 @@ ENDPOINT E { METHOD POST PATH "/x" FIELD e STRING EMAIL ENUM ["a..b@example.com"
   await expect(page.getByTestId("scenario-summary")).toHaveText(/Executed: (\d+)\/\1 passed/);
 });
 
+test("reports a reserved TypeScript model name and compiles the corrected model", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  const invalid = `API T VERSION "1.0.0"
+MODEL infer { FIELD value STRING }
+ENDPOINT Read { METHOD POST PATH "/x" FIELD value infer RESPONSE 200 }`;
+  await setEditorText(page, invalid);
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Failed/);
+  await page.getByRole("tab", { name: /Problems/ }).click();
+  const diagnostic = page.getByRole("button", { name: /error SEM021: Model name 'infer' is a reserved word in generated TypeScript/ });
+  await expect(diagnostic).toBeVisible();
+  await diagnostic.click();
+  await expect(page.locator('[data-testid="editor-container"] .active-line-number')).toHaveText("2");
+  await expect(page.getByText("No artifacts: compilation failed")).toBeVisible();
+
+  await setEditorText(page, invalid.replaceAll("infer", "InferredModel"));
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
+  await page.getByRole("tab", { name: "Tests" }).click();
+  await page.getByTestId("run-scenarios").click();
+  await expect(page.getByTestId("scenario-summary")).toHaveText(/Executed: (\d+)\/\1 passed/);
+});
+
 test("edit, compile, diagnose a syntax error, fix it, recompile, download", async ({ page }) => {
   await page.goto("/workspace");
   await waitForEditor(page);
