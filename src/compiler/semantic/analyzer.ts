@@ -110,13 +110,16 @@ function closest(name: string, candidates: readonly string[]): string | undefine
   return best;
 }
 
-/** Names that cannot be used as a TypeScript type name. */
+/** Names that cannot serve as both exported declarations and bare type references. */
 const TS_RESERVED = new Set([
   "any", "unknown", "never", "void", "undefined", "null", "string", "number", "boolean", "object", "symbol", "bigint",
   "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
   "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "return",
   "super", "switch", "this", "throw", "true", "try", "typeof", "var", "while", "with", "implements", "interface",
   "let", "package", "private", "protected", "public", "static", "yield", "type", "as", "operations", "OperationName",
+  // In an ES module, await is not a valid declaration name. The other
+  // contextual keywords parse as type operators in bare model references.
+  "await", "infer", "keyof", "readonly", "unique",
 ]);
 
 /** Implementation limits (documented in DSL_SPECIFICATION.md). */
