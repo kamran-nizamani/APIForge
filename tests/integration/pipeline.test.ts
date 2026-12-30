@@ -159,6 +159,24 @@ describe("generated TypeScript artifacts compile together", () => {
   const dir = path.join(process.cwd(), "tests", ".tmp-generated");
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+  // The original generator successfully compiled these DSL contracts, but the
+  // resulting module had TS1262, TS1003 or TS1110 when checked by TypeScript.
+  it.each(["await", "infer", "keyof", "readonly", "unique"])(
+    "rejects model name %s before emitting invalid TypeScript",
+    (name) => {
+      const source = `API Reserved VERSION "1.0.0"
+MODEL ${name} { FIELD value STRING }
+ENDPOINT Inspect { METHOD POST PATH "/inspect" FIELD item ${name} RESPONSE 200 }`;
+      const result = compile(source);
+      expect(result.success).toBe(false);
+      expect(result.artifacts).toBeUndefined();
+      const diagnostic = result.diagnostics.find(d => d.code === "SEM021");
+      expect(diagnostic?.location?.start).toMatchObject({ line: 2, column: 7 });
+      expect(source.slice(diagnostic!.location!.start.offset, diagnostic!.location!.end.offset)).toBe(name);
+      expect(result.stages.find(s => s.id === "generate")?.status).toBe("skipped");
+    },
+  );
+
   it("types + validators + schema type-check when model names collide with helper identifiers", () => {
     fs.mkdirSync(dir, { recursive: true });
     const source = `API Collision VERSION "1.0.0"
@@ -171,7 +189,9 @@ MODEL ajv { FIELD value STRING }
 MODEL BUNDLE_ID { FIELD value STRING }
 MODEL ContractTypes { FIELD value STRING }
 MODEL validateArray { FIELD value STRING }
-ENDPOINT Inspect {
+MODEL intrinsic { FIELD value STRING }
+MODEL abstract { FIELD value STRING }
+ENDPOINT infer {
   METHOD POST PATH "/inspect"
   FIELD arrayModel Array
   FIELD recordModel Record
@@ -182,6 +202,13 @@ ENDPOINT Inspect {
   FIELD bundleModel BUNDLE_ID
   FIELD typesModel ContractTypes
   FIELD validatorModel validateArray
+  FIELD intrinsicModel intrinsic
+  FIELD abstractModel abstract
+  FIELD await STRING
+  FIELD infer STRING
+  FIELD keyof STRING
+  FIELD readonly STRING
+  FIELD unique STRING
   FIELD items ARRAY OF OBJECT { FIELD value STRING }
   FIELD empty OBJECT {}
   RESPONSE 200 ARRAY { FIELD value STRING }
