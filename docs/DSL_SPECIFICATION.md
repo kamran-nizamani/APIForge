@@ -120,7 +120,7 @@ Modifiers follow the complete type, so an object field reads `FIELD address OBJE
 
 ### 4.2 Models
 
-`MODEL Name { [DESCRIPTION "..."] FIELD... }` declares a named object type. Models can be referenced by name as a field type from anywhere in the file (declaration order does not matter). Rules: unique names (SEM013); no recursion, direct or indirect (SEM014); not a TypeScript reserved word and not equal to a generated name such as `<Endpoint>Request`, `<Endpoint>Parameters`, `<Endpoint>PathParams`, `<Endpoint>QueryParams`, `<Endpoint>Response<status>` (SEM021). Unused models are warning SEM104.
+`MODEL Name { [DESCRIPTION "..."] FIELD... }` declares a named object type. Models can be referenced by name as a field type from anywhere in the file (declaration order does not matter). Rules: unique names (SEM013); no recursion, direct or indirect (SEM014); not a TypeScript reserved word and not equal to a generated name such as `<Endpoint>Request`, `<Endpoint>Parameters`, `<Endpoint>PathParams`, `<Endpoint>QueryParams`, `<Endpoint>Response<status>` (SEM021). Unused models are warning SEM104. Type names also cannot be `await`, `infer`, `keyof`, `readonly` or `unique`: these are reserved in exported TypeScript modules or interpreted as type operators in model references. This restriction applies to model names, not field or endpoint names.
 
 ### 4.3 Endpoints
 
