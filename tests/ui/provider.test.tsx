@@ -2,7 +2,7 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace, WorkspaceProvider } from "@/components/providers/workspace-provider";
-import { STORAGE_KEY } from "@/lib/storage/workspace-storage";
+import { createDefaultWorkspace, STORAGE_KEY } from "@/lib/storage/workspace-storage";
 
 type Ctx = ReturnType<typeof useWorkspace>;
 
@@ -216,5 +216,65 @@ describe("WorkspaceProvider", () => {
     });
     expect(r).toEqual({ ok: true });
     expect(ws().activeFile!.name).toBe("memory.apif");
+  });
+});
+
+describe("malformed saved identities", () => {
+  it("does not load a second project whose file ID would select the first project's source", () => {
+    const data = createDefaultWorkspace();
+    const first = data.projects[0];
+    first.files[0].content = "first project source";
+    data.projects.push({ ...first, id: "second-project", name: "Second", files: [{ ...first.files[0], name: "second.apif", content: "second project source" }] });
+    data.activeProjectId = "second-project";
+    data.activeFileId = first.files[0].id;
+    const raw = JSON.stringify(data);
+    localStorage.setItem(STORAGE_KEY, raw);
+    const ws = mount();
+    expect(ws().storage.state).toBe("error");
+    expect(ws().activeProject?.name).toBe("Samples");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it("keeps the malformed identity snapshot when the recovery backup cannot be written", () => {
+    const data = createDefaultWorkspace();
+    data.projects[0].files[0].id = "toString";
+    const raw = JSON.stringify(data);
+    localStorage.setItem(STORAGE_KEY, raw);
+    const set = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith(STORAGE_KEY + ".unreadable-")) throw new DOMException("full", "QuotaExceededError");
+      set.call(this, key, value);
+    });
+    const ws = mount();
+    spy.mockRestore();
+    expect(ws().storage.state).toBe("unavailable");
+    act(() => { expect(ws().createFile("temporary.apif").ok).toBe(true); });
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it("does not overwrite malformed JSON received from another tab", () => {
+    const ws = mount();
+    const raw = "{";
+    localStorage.setItem(STORAGE_KEY, raw);
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY, newValue: raw })));
+    expect(ws().storage.state).toBe("unavailable");
+    act(() => { expect(ws().createFile("memory.apif").ok).toBe(true); });
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it("keeps a local draft and locks persistence after another tab stores duplicate IDs", () => {
+    const ws = mount();
+    const file = ws().activeFile!;
+    act(() => ws().updateDraft(file.id, "local draft"));
+    const other = structuredClone(ws().data);
+    other.projects[0].files.push({ ...file, name: "duplicate.apif" });
+    const raw = JSON.stringify(other);
+    localStorage.setItem(STORAGE_KEY, raw);
+    act(() => window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY, newValue: raw })));
+    expect(ws().storage).toMatchObject({ state: "unavailable", message: expect.stringContaining("another tab") });
+    expect(ws().activeProject?.files.map(f => f.name)).not.toContain("duplicate.apif");
+    expect(ws().getSource(file.id)).toBe("local draft");
+    act(() => { expect(ws().saveFile(file.id).ok).toBe(true); });
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
   });
 });
