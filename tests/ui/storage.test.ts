@@ -11,7 +11,7 @@ import {
   validateName,
 } from "@/lib/storage/workspace-storage";
 import { SAMPLES } from "@/config/samples";
-import { LIMITS, nameSchema } from "@/lib/storage/schema";
+import { LIMITS, nameSchema, workspaceSchema } from "@/lib/storage/schema";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
@@ -149,5 +149,43 @@ describe("bounded duplicate names", () => {
       expect(result.project.name).toBe(`${"P".repeat(60)} (2)`);
       expect(result.project.files.map(f => f.content)).toEqual(project.files.map(f => f.content));
     }
+  });
+});
+
+describe("workspace identity boundaries", () => {
+  it.each(["duplicate project", "duplicate file in project", "duplicate file across projects", "toString", "constructor", "__proto__"])("rejects %s without replacing stored data", (kind) => {
+    const original = createDefaultWorkspace();
+    expect(saveWorkspace(original).state).toBe("ready");
+    const before = localStorage.getItem(STORAGE_KEY);
+    const data = structuredClone(original);
+    const first = data.projects[0];
+    if (kind === "duplicate project") {
+      data.projects.push({ ...first, name: "Other", files: [] });
+    } else if (kind === "duplicate file in project") {
+      first.files.push({ ...first.files[0], name: "other.apif" });
+    } else if (kind === "duplicate file across projects") {
+      data.projects.push({ ...first, id: "second-project", name: "Other", files: [{ ...first.files[0], name: "other.apif" }] });
+    } else {
+      first.files[0].id = kind;
+    }
+    expect(workspaceSchema.safeParse(data).success).toBe(false);
+    expect(saveWorkspace(data).state).toBe("invalid");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(before);
+    const raw = JSON.stringify(data);
+    localStorage.setItem(STORAGE_KEY, raw);
+    const loaded = loadWorkspace();
+    expect(loaded.status.state).toBe("error");
+    expect(localStorage.getItem(loaded.recoveredBackupKey!)).toBe(raw);
+    expect(localStorage.getItem(STORAGE_KEY)).toBe(raw);
+  });
+
+  it("allows existing distinct arbitrary and generated IDs, including dangling selection recovery", () => {
+    const data = createDefaultWorkspace();
+    data.projects[0].id = "old-project";
+    data.projects[0].files[0].id = "id-old-fallback";
+    data.activeProjectId = "missing";
+    data.activeFileId = "missing";
+    expect(saveWorkspace(data).state).toBe("ready");
+    expect(loadWorkspace().data.activeFileId).toBe("id-old-fallback");
   });
 });
