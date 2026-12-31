@@ -433,3 +433,27 @@ ENDPOINT Check { METHOD POST PATH "/check" FIELD value NUMBER REQUIRED RANGE 1e-
   await page.getByTestId("run-scenarios").click();
   await expect(page.getByTestId("scenario-summary")).toHaveText(/Executed: (\d+)\/\1 passed/);
 });
+
+test("preserves the stored snapshot when another tab writes conflicting file identities", async ({ page, context }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  await setEditorText(page, VALID);
+  const writer = await context.newPage();
+  await writer.goto("/workspace");
+  await waitForEditor(writer);
+  const raw = await writer.evaluate(() => {
+    const key = "apiforge.workspace.v1";
+    const data = JSON.parse(localStorage.getItem(key)!);
+    data.projects[0].files.push({ ...data.projects[0].files[0], name: "duplicate.apif" });
+    const raw = JSON.stringify(data);
+    localStorage.setItem(key, raw);
+    return raw;
+  });
+  await expect(page.getByText(/Saved workspace from another tab is invalid/)).toBeVisible();
+  await expect(page.getByRole("list", { name: "Contract files" }).getByText("duplicate.apif")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+S");
+  await expect(page.getByTestId("save-state")).toHaveText(/In memory only/i);
+  expect(await page.evaluate(() => localStorage.getItem("apiforge.workspace.v1"))).toBe(raw);
+  await expect(page.locator('[data-testid="editor-container"] .view-lines')).toContainText("API Library");
+  await writer.close();
+});
