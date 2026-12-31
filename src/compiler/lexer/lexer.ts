@@ -174,6 +174,17 @@ export class Lexer {
 
     const text = this.source.slice(start.offset, this.offset);
     const value = Number(text);
+    // Number() also rounds sufficiently small nonzero magnitudes to zero.
+    // Examine only the significand: 0e-999 is still exactly zero.
+    if (value === 0 && /[1-9]/.test(text.split(/[eE]/, 1)[0])) {
+      this.diagnostics.push(
+        makeDiagnostic("LEX003", "lexer", `Number literal '${text}' underflows to zero`, this.rangeFrom(start), {
+          explanation: "A nonzero decimal literal must remain nonzero in the compiler's finite JavaScript number representation.",
+          suggestion: "Use a representable nonzero value (for example 5e-324) or write zero explicitly if intended.",
+        }),
+      );
+      return;
+    }
     if (!Number.isFinite(value) || (!isFloat && !Number.isSafeInteger(value))) {
       this.diagnostics.push(
         makeDiagnostic("LEX003", "lexer", `Number literal '${text}' is out of range`, this.rangeFrom(start), {
