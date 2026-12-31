@@ -180,10 +180,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         parsed = JSON.parse(e.newValue);
       } catch {
-        return;
+        parsed = undefined;
       }
       const result = workspaceSchema.safeParse(parsed);
-      if (!result.success) return;
+      if (!result.success) {
+        // Ignoring an invalid snapshot while continuing to persist would
+        // overwrite those bytes on the next local save or selection change.
+        const status: MemoryOnlyStatus = { state: "unavailable", message: "Saved workspace from another tab is invalid. Changes are kept in memory only; export before reloading to retry storage." };
+        memoryOnlyRef.current = status;
+        setStorage(status);
+        return;
+      }
       const current = dataRef.current;
       const next = normalise({ ...result.data, activeProjectId: current.activeProjectId, activeFileId: current.activeFileId });
       // If the other tab saved exactly our draft, it is now clean. Otherwise
