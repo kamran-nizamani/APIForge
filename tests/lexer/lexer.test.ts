@@ -125,3 +125,32 @@ describe("lexer", () => {
     expect(tokenize("😀").diagnostics).toHaveLength(1);
   });
 });
+
+describe("numeric underflow", () => {
+  it.each(["1e-999", "-1e-999", "2e-324", "-0.0001e-999"])(
+    "rejects nonzero %s rounded to zero and resumes scanning",
+    (literal) => {
+      const source = `  ${literal}, 5e-324`;
+      const result = tokenize(source);
+      expect(result.diagnostics).toHaveLength(1);
+      expect(result.diagnostics[0]).toMatchObject({
+        code: "LEX003",
+        message: `Number literal '${literal}' underflows to zero`,
+        location: {
+          start: { line: 1, column: 3, offset: 2 },
+          end: { line: 1, column: 3 + literal.length, offset: 2 + literal.length },
+        },
+      });
+      expect(result.tokens.map(t => t.lexeme)).toEqual([",", "5e-324", ""]);
+      expect(result.tokens[1].value).toBe(Number.MIN_VALUE);
+    },
+  );
+
+  it("preserves literal zero and representable subnormal numbers", () => {
+    const result = tokenize("0e-999 -0.000e-999 0e999 5e-324 -5e-324 3e-324 1e-308");
+    expect(result.diagnostics).toEqual([]);
+    expect(result.tokens.slice(0, -1).map(t => t.value)).toEqual([
+      0, -0, 0, Number.MIN_VALUE, -Number.MIN_VALUE, Number.MIN_VALUE, 1e-308,
+    ]);
+  });
+});
