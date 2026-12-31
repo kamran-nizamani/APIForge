@@ -410,3 +410,26 @@ test("failed recovery backup preserves the original bytes when selecting and sav
   await expect(page.getByRole("alert").filter({ hasText: "could not be backed up" })).toBeVisible();
   await expect(page.getByTestId("save-state")).toContainText("In memory only");
 });
+
+test("rejects a nonzero underflowed bound and compiles the corrected contract", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  const invalid = `API Tiny VERSION "1.0.0"
+ENDPOINT Check { METHOD POST PATH "/check" FIELD value NUMBER REQUIRED RANGE 1e-999 TO 1 RESPONSE 200 }`;
+  await setEditorText(page, invalid);
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Failed/);
+  await page.getByRole("tab", { name: /Problems/ }).click();
+  const diagnostic = page.getByRole("button", { name: /error LEX003:.*underflows to zero/ });
+  await expect(diagnostic).toBeVisible();
+  await diagnostic.click();
+  await expect(page.locator('[data-testid="editor-container"] .active-line-number')).toHaveText("2");
+  await expect(page.getByText("No artifacts: compilation failed")).toBeVisible();
+
+  await setEditorText(page, invalid.replace("1e-999", "5e-324"));
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
+  await page.getByRole("tab", { name: "Tests" }).click();
+  await page.getByTestId("run-scenarios").click();
+  await expect(page.getByTestId("scenario-summary")).toHaveText(/Executed: (\d+)\/\1 passed/);
+});
