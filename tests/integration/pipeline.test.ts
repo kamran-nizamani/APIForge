@@ -243,3 +243,28 @@ ENDPOINT infer {
     expect(diagnostics).toEqual([]);
   });
 });
+
+describe("nonzero numeric literals must not disappear into zero", () => {
+  it.each(["RANGE 1e-999 TO 1", "RANGE -1e-999 TO 1", "ENUM [2e-324]"])(
+    "blocks artifact generation for %s",
+    (constraint) => {
+      const source = `API Underflow VERSION "1.0.0"
+ENDPOINT Check { METHOD POST PATH "/check" FIELD value NUMBER REQUIRED ${constraint} RESPONSE 200 }`;
+      const result = compile(source);
+      // A nonzero bound or enum must not silently export the number zero.
+      expect(result.success).toBe(false);
+      expect(result.artifacts).toBeUndefined();
+      expect(result.diagnostics.find(d => d.code === "LEX003")?.message).toMatch(/underflows to zero/);
+      expect(result.stages.find(s => s.id === "generate")?.status).toBe("skipped");
+    },
+  );
+
+  it("exports zero and a minimum positive float without replacing either", () => {
+    const result = compileOk(`API Tiny VERSION "1.0.0"
+ENDPOINT Check { METHOD POST PATH "/check" FIELD value NUMBER REQUIRED RANGE 0e-999 TO 5e-324 RESPONSE 200 }`);
+    expect(result.artifacts!.jsonSchema.$defs.CheckRequest).toMatchObject({
+      properties: { value: { minimum: 0, maximum: Number.MIN_VALUE } },
+    });
+    expect(runScenarios(result.artifacts!.scenarios, result.artifacts!.jsonSchema).every(r => r.passed)).toBe(true);
+  });
+});
