@@ -21,8 +21,12 @@ export const nameSchema = z
 
 export const contentSchema = z.string().max(LIMITS.fileChars, `content is longer than ${(512 * 1024).toLocaleString("en-US")} characters`);
 
+// File IDs are used as keys in plain records of drafts and compilations.
+const identitySchema = z.string().min(1).max(64)
+  .refine(id => !Object.hasOwn(Object.prototype, id), "ID conflicts with a reserved object key");
+
 export const contractFileSchema = z.object({
-  id: z.string().min(1).max(64),
+  id: identitySchema,
   name: nameSchema,
   content: contentSchema,
   createdAt: z.number().int().nonnegative(),
@@ -30,7 +34,7 @@ export const contractFileSchema = z.object({
 });
 
 export const projectSchema = z.object({
-  id: z.string().min(1).max(64),
+  id: identitySchema,
   name: nameSchema,
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
@@ -42,6 +46,22 @@ export const workspaceSchema = z.object({
   projects: z.array(projectSchema).max(LIMITS.projects, `the workspace can contain at most ${LIMITS.projects} projects`),
   activeProjectId: z.string().nullable(),
   activeFileId: z.string().nullable(),
+}).superRefine((data, ctx) => {
+  const projectIds = new Set<string>();
+  // findFile and the draft/compilation caches address files globally.
+  const fileIds = new Set<string>();
+  for (const [pIndex, project] of data.projects.entries()) {
+    if (projectIds.has(project.id)) {
+      ctx.addIssue({ code: "custom", path: ["projects", pIndex, "id"], message: "Duplicate project ID" });
+    }
+    projectIds.add(project.id);
+    for (const [fIndex, file] of project.files.entries()) {
+      if (fileIds.has(file.id)) {
+        ctx.addIssue({ code: "custom", path: ["projects", pIndex, "files", fIndex, "id"], message: "Duplicate file ID" });
+      }
+      fileIds.add(file.id);
+    }
+  }
 });
 
 /** Format of an exported project file. Only names and contents travel; ids are regenerated on import. */
