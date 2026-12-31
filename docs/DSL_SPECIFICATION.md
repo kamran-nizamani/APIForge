@@ -33,7 +33,7 @@ The lexer (`src/compiler/lexer/lexer.ts`) reads the source one character at a ti
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, excluding keywords. |
 | Strings | Double-quoted, single line. Escapes: `\"` `\\` `\/` `\n` `\t` `\r`. |
 | Integers | `-?[0-9]+`, must be a safe integer (±9007199254740991). |
-| Numbers | Integer followed by a fraction and/or exponent: `9.99`, `1e3`, `-2.5E-2`. Must be finite. |
+| Numbers | Integer followed by a fraction and/or exponent: `9.99`, `1e3`, `-2.5E-2`. Must be finite. Nonzero literals that round to zero in JavaScript number representation are rejected (LEX003); literal zero and representable subnormal values are supported. Other decimal rounding follows JavaScript numbers. |
 | Punctuation | `{` `}` `[` `]` `,` |
 
 Parentheses, `=`, `:` and every other character are invalid (LEX001).
