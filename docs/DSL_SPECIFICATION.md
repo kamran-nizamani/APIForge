@@ -33,7 +33,7 @@ The lexer (`src/compiler/lexer/lexer.ts`) reads the source one character at a ti
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, excluding keywords. |
 | Strings | Double-quoted, single line. Escapes: `\"` `\\` `\/` `\n` `\t` `\r`. |
 | Integers | `-?[0-9]+`, must be a safe integer (±9007199254740991). |
-| Numbers | Integer followed by a fraction and/or exponent: `9.99`, `1e3`, `-2.5E-2`. Must be finite. |
+| Numbers | Integer followed by a fraction and/or exponent: `9.99`, `1e3`, `-2.5E-2`. Must be finite. Nonzero literals that round to zero in JavaScript number representation are rejected (LEX003); literal zero and representable subnormal values are supported. Other decimal rounding follows JavaScript numbers. |
 | Punctuation | `{` `}` `[` `]` `,` |
 
 Parentheses, `=`, `:` and every other character are invalid (LEX001).
@@ -120,7 +120,7 @@ Modifiers follow the complete type, so an object field reads `FIELD address OBJE
 
 ### 4.2 Models
 
-`MODEL Name { [DESCRIPTION "..."] FIELD... }` declares a named object type. Models can be referenced by name as a field type from anywhere in the file (declaration order does not matter). Rules: unique names (SEM013); no recursion, direct or indirect (SEM014); not a TypeScript reserved word and not equal to a generated name such as `<Endpoint>Request`, `<Endpoint>Parameters`, `<Endpoint>PathParams`, `<Endpoint>QueryParams`, `<Endpoint>Response<status>` (SEM021). Unused models are warning SEM104.
+`MODEL Name { [DESCRIPTION "..."] FIELD... }` declares a named object type. Models can be referenced by name as a field type from anywhere in the file (declaration order does not matter). Rules: unique names (SEM013); no recursion, direct or indirect (SEM014); not a TypeScript reserved word and not equal to a generated name such as `<Endpoint>Request`, `<Endpoint>Parameters`, `<Endpoint>PathParams`, `<Endpoint>QueryParams`, `<Endpoint>Response<status>` (SEM021). Unused models are warning SEM104. Type names also cannot be `await`, `infer`, `keyof`, `readonly` or `unique`: these are reserved in exported TypeScript modules or interpreted as type operators in model references. This restriction applies to model names, not field or endpoint names.
 
 ### 4.3 Endpoints
 
@@ -165,11 +165,13 @@ All objects are **closed**: properties not declared in the contract are rejected
 | `ENUM [v, ...]` | STRING, INTEGER, NUMBER | value must be one of the list | non-empty, no duplicates, literal type matches, integers for INTEGER, every value satisfies the field's other constraints (SEM009) |
 | `DESCRIPTION "..."` | fields, parameters | documentation | once (SEM017) |
 
+For EMAIL enums, each listed string must satisfy the same full ajv-formats email validator used by the generated runtime validators; invalid values are SEM009 at the literal. This checks syntax, not address existence or deliverability.
+
 A constraint on an incompatible type is SEM003. Declaring the same constraint twice is SEM017.
 
 **Arrays:** on an `ARRAY OF T` field, `MIN_ITEMS`/`MAX_ITEMS` (and `DESCRIPTION`, `REQUIRED`, `OPTIONAL`) apply to the array; every other constraint applies to the elements. Example: `FIELD tags ARRAY OF STRING MAX_ITEMS 5 MAX_LENGTH 16` — at most 5 tags, each at most 16 characters.
 
-**Limits:** the length and item limits above exist so generated examples and test data stay bounded. A schema may nest at most 32 `OBJECT`/`ARRAY` levels, counting the request/response object itself and levels reached through `MODEL` references: deeper type syntax is PAR007, deeper schemas are SEM025.
+**Limits:** the length and item limits above exist so generated examples and test data stay bounded. A schema may nest at most 32 `OBJECT`/`ARRAY` levels, counting the request/response object itself and levels reached through `MODEL` references: deeper type syntax is PAR007, deeper schemas are SEM025. Automatic examples and scenarios also have generation-only work budgets: 250,000 units per example and 2,000,000 across a suite (at least 16 per JSON value plus key/text length, including repeated clones and scenario metadata). If the budget is exceeded, generation fails with GEN001 and no partial artifact bundle. This does not make the contract syntactically or semantically invalid; reduce generated payload sizes or split the contract. These are conservative work limits, not exact byte or memory measures.
 
 **Reserved identifier:** `__proto__` may not be used as any name (SEM026); it would be lost when the contract is turned into JavaScript objects. Other names that exist on `Object.prototype` (`constructor`, `toString`, …) are ordinary names: generated validators use Ajv's `ownProperties` option so inherited members never count as present properties.
 
@@ -242,7 +244,7 @@ Every diagnostic has a code, severity, stage, message, and — for source-relate
 | `RANGE a TO b` | `minimum: a`, `maximum: b` | `number` + `@minimum`/`@maximum` |
 | `MIN_LENGTH`/`MAX_LENGTH` | `minLength`/`maxLength` | JSDoc |
 | `ENUM` | `enum` | union of literals |
-| `ARRAY OF T` | `type: array`, `items` | `T[]` / `Array<{...}>` |
+| `ARRAY OF T` | `type: array`, `items` | `T[]` / `({...})[]` |
 | `MODEL M` | `#/components/schemas/M` / `#/$defs/M` | `interface M` |
 | request FIELDs | `requestBody` (`required: true`, even when every field is optional) → `<Endpoint>Request` | `interface <Endpoint>Request` |
 | PARAM / QUERY | OpenAPI `parameters`; JSON Schema `<Endpoint>Parameters` | `<Endpoint>PathParams` / `<Endpoint>QueryParams` |

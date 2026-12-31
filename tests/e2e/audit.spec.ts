@@ -133,6 +133,61 @@ test("a second tab's changes are not overwritten", async ({ context }) => {
   await expect(a.getByRole("list", { name: "Contract files" }).getByText("from-tab-b.apif")).toBeVisible();
 });
 
+test("same-file edits in two tabs do not silently overwrite each other", async ({ context }) => {
+  const a = await context.newPage();
+  await a.goto("/workspace");
+  await waitForEditor(a);
+  const b = await context.newPage();
+  await b.goto("/workspace");
+  await waitForEditor(b);
+  async function edit(p: Page, text: string) {
+    await p.locator('[data-testid="editor-container"] .monaco-editor').click();
+    await p.keyboard.press("ControlOrMeta+A");
+    await p.keyboard.press("Delete");
+    await p.keyboard.insertText(text);
+    await expect(p.getByTestId("save-state")).toContainText("Unsaved changes");
+  }
+  const local = 'API LocalDraft VERSION "1.0.0"';
+  const remote = 'API RemoteDraft VERSION "1.0.0"';
+  await edit(a, local);
+  await edit(b, remote);
+  await b.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(b.getByTestId("save-state")).toContainText("Saved");
+  // Another committed file acts as a positive synchronization marker.
+  await b.getByRole("button", { name: "New contract file" }).click();
+  await b.getByRole("textbox", { name: "Name", exact: true }).fill("sync-marker");
+  await b.getByRole("button", { name: "Create" }).click();
+  await expect(a.getByRole("list", { name: "Contract files" }).getByText("sync-marker.apif")).toBeVisible();
+  await a.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(a.getByText(/Save failed:.*changed in another tab/)).toBeVisible();
+  await expect(a.getByTestId("save-state")).toContainText("Unsaved changes");
+  await expect(a.locator('[data-testid="editor-container"] .view-lines')).toContainText("LocalDraft");
+  const persisted = await b.evaluate(() => JSON.parse(localStorage.getItem("apiforge.workspace.v1")!).projects[0].files.find((f: {name: string}) => f.name === "students.apif").content);
+  expect(persisted).toBe(remote);
+});
+
+test("a clean saved editor follows newer content from the second tab", async ({ context }) => {
+  const a = await context.newPage();
+  await a.goto("/workspace");
+  await waitForEditor(a);
+  async function save(p: Page, text: string) {
+    await p.locator('[data-testid="editor-container"] .monaco-editor').click();
+    await p.keyboard.press("ControlOrMeta+A");
+    await p.keyboard.press("Delete");
+    await p.keyboard.insertText(text);
+    await p.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(p.getByTestId("save-state")).toContainText("Saved");
+  }
+  await save(a, 'API SavedFirst VERSION "1.0.0"');
+  const b = await context.newPage();
+  await b.goto("/workspace");
+  await waitForEditor(b);
+  await save(b, 'API SavedSecond VERSION "1.0.0"');
+  await expect(a.locator('[data-testid="editor-container"] .view-lines')).toContainText("SavedSecond");
+  await expect(a.getByTestId("save-state")).toContainText("Saved");
+  await expect(a.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+});
+
 test("tablet layout has no horizontal overflow and switches views", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   await page.goto("/workspace");

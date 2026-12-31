@@ -36,7 +36,7 @@ ENDPOINT CreateStudent {
 - **Artifacts.** OpenAPI (YAML/JSON plus a readable preview), JSON Schema, TypeScript, validators and test scenarios. Each can be copied or downloaded and carries its validation status. Outputs are marked **outdated** as soon as the source changes.
 - **Test runner.** Runs the generated scenarios against the generated schema with Ajv and reports executed results separately from generated ones.
 - **Playground.** Pick an endpoint, enter request, parameter or response JSON, and validate it locally against the generated schema. No HTTP request is ever sent.
-- **Projects.** Create, rename and delete projects; create, rename, duplicate and delete contract files; save; import and export projects as JSON. Data lives in browser storage; there is no account or server.
+- **Projects.** Create, rename and delete projects; create, rename, duplicate and delete contract files; save; import and export projects as JSON. Duplicate names reserve space for their numeric suffix within the 64-character limit, retaining ordinary file extensions. Data lives in browser storage; there is no account or server. If initial storage access fails or an unreadable workspace cannot be backed up, the session stays in memory only so changes cannot overwrite the original. Export your working projects before reloading to retry storage. Clean editors follow saved changes received from other tabs. If another tab changes the same file while you have an unsaved draft, saving after that update is received is blocked rather than overwriting the newer version; duplicate the file to preserve your local draft as a separate copy. This protects observed content conflicts, not atomic concurrent writes or deletion recovery. Stored project IDs must be unique, and file IDs must be unique across the entire workspace; inherited JavaScript object keys are not valid IDs. Malformed stored snapshots follow the existing recovery-backup path. If an invalid snapshot arrives from another tab, the current tab keeps its work in memory without overwriting that snapshot; export your work before reloading.
 - **Light and dark themes** (follows the OS on first visit, then remembers your choice), keyboard navigation, reduced-motion support, and layouts for desktop, tablet and phone.
 
 APIForge contains no AI features and makes no network requests other than for its own assets.
@@ -47,10 +47,10 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Monaco Ed
 
 ## Getting started
 
-Requires Node.js 20.9 or newer (developed with Node 22) and npm.
+Use Node.js 24 (the CI version) and npm.
 
 ```bash
-npm install        # also copies Monaco's assets into public/monaco (postinstall)
+npm ci             # installs the lockfile and copies Monaco assets (postinstall)
 npm run dev        # http://localhost:3000
 ```
 
@@ -69,6 +69,8 @@ The first visit creates a **Samples** project with three valid contracts (studen
 | `npm run test:e2e` | Playwright end-to-end tests against the production build (run `npm run build` first) |
 
 The first E2E run needs a browser: `npx playwright install chromium`. On Linux without root you may also need the system libraries listed by `npx playwright install-deps chromium`. See [docs/TESTING.md](docs/TESTING.md).
+
+The **Verify APIForge** GitHub Actions workflow runs the locked install, lint, typecheck, Vitest, build and Chromium E2E checks on pull requests and pushes to main. It does not deploy.
 
 ## Deploying to Vercel
 

@@ -16,6 +16,7 @@ import {
   uniqueName,
   validateName,
   type StorageStatus,
+  type MemoryOnlyStatus,
 } from "@/lib/storage/workspace-storage";
 
 export interface HistoryEntry {
@@ -108,7 +109,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const dataRef = useRef(data);
   const draftsRef = useRef(drafts);
+  // Each dirty draft is bound to the saved content from which editing began.
+  const draftBasesRef = useRef(new Map<string, string>());
   const editorRef = useRef<EditorBridge | null>(null);
+  // Do not persist the sample fallback over data we could not safely load.
+  const memoryOnlyRef = useRef<MemoryOnlyStatus | undefined>(undefined);
 
   // ---------------------------------------------------------------- notices
   const dismissNotice = useCallback((id: string) => setNotices((n) => n.filter((x) => x.id !== id)), []);
@@ -121,6 +126,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [dismissNotice],
   );
 
+  const setDraftsBoth = useCallback((updater: (d: Record<string, string>) => Record<string, string>) => {
+    draftsRef.current = updater(draftsRef.current);
+    setDrafts(draftsRef.current);
+  }, []);
+
+  const clearDraft = useCallback((id: string) => {
+    draftBasesRef.current.delete(id);
+    setDraftsBoth((d) => {
+      if (d[id] === undefined) return d;
+      const next = { ...d };
+      delete next[id];
+      return next;
+    });
+  }, [setDraftsBoth]);
+
   // ---------------------------------------------------------------- hydration
   useEffect(() => {
     const loaded = loadWorkspace();
@@ -128,11 +148,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // Hydrating from browser storage must happen after mount (storage is unavailable during SSR).
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setData(loaded.data);
+    memoryOnlyRef.current = loaded.status.state === "unavailable" ? loaded.status : undefined;
     setStorage(loaded.status);
     setHydrated(true);
-    if (loaded.status.state === "ready" && !localStorage.getItem(STORAGE_KEY)) {
-      const saved = saveWorkspace(loaded.data);
-      if (saved.state !== "invalid") setStorage(saved);
+    if (loaded.firstVisit) {
+      // Recheck before seeding. A failed read or a newly appeared workspace
+      // means we cannot safely replace the storage with samples.
+      let absent = false;
+      try {
+        absent = localStorage.getItem(STORAGE_KEY) === null;
+      } catch {
+        // Keep the fallback in memory, not on disk.
+      }
+      if (!absent) {
+        const status: MemoryOnlyStatus = { state: "unavailable", message: "Saved workspace could not be confirmed empty. Changes are kept in memory only; export before reloading to retry storage." };
+        memoryOnlyRef.current = status;
+        setStorage(status);
+      } else {
+        const saved = saveWorkspace(loaded.data);
+        if (saved.state !== "invalid") setStorage(saved);
+      }
     }
   }, []);
 
@@ -140,23 +175,35 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // overwrite it. Local selection and unsaved drafts (kept separately) are preserved.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== STORAGE_KEY || e.newValue === null) return;
+      if (memoryOnlyRef.current || e.key !== STORAGE_KEY || e.newValue === null) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(e.newValue);
       } catch {
-        return;
+        parsed = undefined;
       }
       const result = workspaceSchema.safeParse(parsed);
-      if (!result.success) return;
+      if (!result.success) {
+        // Ignoring an invalid snapshot while continuing to persist would
+        // overwrite those bytes on the next local save or selection change.
+        const status: MemoryOnlyStatus = { state: "unavailable", message: "Saved workspace from another tab is invalid. Changes are kept in memory only; export before reloading to retry storage." };
+        memoryOnlyRef.current = status;
+        setStorage(status);
+        return;
+      }
       const current = dataRef.current;
       const next = normalise({ ...result.data, activeProjectId: current.activeProjectId, activeFileId: current.activeFileId });
+      // If the other tab saved exactly our draft, it is now clean. Otherwise
+      // retain the local draft and its original base for the save guard.
+      for (const f of next.projects.flatMap((p) => p.files)) {
+        if (draftsRef.current[f.id] === f.content) clearDraft(f.id);
+      }
       dataRef.current = next;
       setData(next);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [clearDraft]);
 
   /**
    * Validates and persists a new workspace snapshot, then applies it.
@@ -167,7 +214,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
    */
   const commit = useCallback((next: WorkspaceData, persist: "required" | "best-effort" = "required"): { ok: true } | { ok: false; error: string } => {
     const normalised = normalise(next);
-    const status = saveWorkspace(normalised);
+    const status = saveWorkspace(normalised, memoryOnlyRef.current);
     if (status.state === "invalid") return { ok: false, error: status.message };
     setStorage(status);
     if (status.state === "error" && persist === "required") return { ok: false, error: status.message };
@@ -176,10 +223,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return { ok: true };
   }, []);
 
-  const setDraftsBoth = useCallback((updater: (d: Record<string, string>) => Record<string, string>) => {
-    draftsRef.current = updater(draftsRef.current);
-    setDrafts(draftsRef.current);
-  }, []);
 
   // Warn before leaving with unsaved edits.
   const anyDirty = useMemo(() => {
@@ -258,6 +301,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [commit]);
 
   const forgetFiles = useCallback((ids: string[]) => {
+    for (const id of ids) draftBasesRef.current.delete(id);
     setDraftsBoth((dr) => {
       const next = { ...dr };
       for (const id of ids) delete next[id];
@@ -354,13 +398,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [commit, forgetFiles]);
 
   const updateDraft = useCallback((fileId: string, content: string) => {
+    const found = findFile(fileId);
+    if (!found) return;
+    if (content === found.file.content) {
+      clearDraft(fileId);
+      return;
+    }
+    if (!draftBasesRef.current.has(fileId)) draftBasesRef.current.set(fileId, found.file.content);
     setDraftsBoth((d) => ({ ...d, [fileId]: content }));
-  }, [setDraftsBoth]);
+  }, [clearDraft, setDraftsBoth]);
 
   const saveFile = useCallback((fileId: string): Result => {
     const found = findFile(fileId);
     if (!found) return { ok: false, error: "File not found" };
     const content = editorRef.current?.fileId === fileId ? editorRef.current.getValue() : getSource(fileId);
+    if (content !== found.file.content && draftBasesRef.current.get(fileId) !== found.file.content) {
+      return { ok: false, error: "This file changed in another tab. Your local draft is kept; duplicate the file to save a separate copy." };
+    }
     const d = dataRef.current;
     const now = Date.now();
     const r = commit({
@@ -370,10 +424,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ),
     });
     if (!r.ok) return r;
-    setDraftsBoth((dr) => ({ ...dr, [fileId]: content }));
+    clearDraft(fileId);
     setLastSavedAt((s) => ({ ...s, [fileId]: now }));
     return { ok: true };
-  }, [commit, getSource, setDraftsBoth]);
+  }, [clearDraft, commit, getSource]);
 
   // ---------------------------------------------------------------- compile
   const compileActive = useCallback(async (): Promise<CompilationResult | null> => {

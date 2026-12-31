@@ -1,3 +1,5 @@
+import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
+import addFormats from "ajv-formats";
 import type {
   ConstraintNode,
   EndpointNode,
@@ -108,13 +110,16 @@ function closest(name: string, candidates: readonly string[]): string | undefine
   return best;
 }
 
-/** Names that cannot be used as a TypeScript type name. */
+/** Names that cannot serve as both exported declarations and bare type references. */
 const TS_RESERVED = new Set([
   "any", "unknown", "never", "void", "undefined", "null", "string", "number", "boolean", "object", "symbol", "bigint",
   "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum",
   "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "return",
   "super", "switch", "this", "throw", "true", "try", "typeof", "var", "while", "with", "implements", "interface",
   "let", "package", "private", "protected", "public", "static", "yield", "type", "as", "operations", "OperationName",
+  // In an ES module, await is not a valid declaration name. The other
+  // contextual keywords parse as type operators in bare model references.
+  "await", "infer", "keyof", "readonly", "unique",
 ]);
 
 /** Implementation limits (documented in DSL_SPECIFICATION.md). */
@@ -123,7 +128,17 @@ export const MAX_MIN_ITEMS = 100;
 export const MAX_ITEMS_LIMIT = 10000;
 export const MIN_EMAIL_LENGTH = 6;
 
-const SIMPLE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Use the same full ajv-formats email check as RuntimeValidator and the
+// exported validators, not a looser approximation. Compile once on demand.
+let emailValidator: ValidateFunction<string> | undefined;
+function validEmail(value: string): boolean {
+  if (!emailValidator) {
+    const ajv = new Ajv2020({ strict: true });
+    addFormats(ajv, ["email"]);
+    emailValidator = ajv.compile<string>({ type: "string", format: "email" });
+  }
+  return emailValidator(value);
+}
 
 function constraintLabel(c: ConstraintNode): string {
   switch (c.type) {
@@ -738,7 +753,7 @@ export class SemanticAnalyzer {
         if ((bounds.minLength !== undefined && len < bounds.minLength) || (bounds.maxLength !== undefined && len > bounds.maxLength)) {
           this.report("SEM009", `ENUM value "${v.value}" violates the declared length constraints`, v.location, { context: ctx });
         }
-        if (bounds.isEmail && !SIMPLE_EMAIL.test(v.value)) {
+        if (bounds.isEmail && !validEmail(v.value)) {
           this.report("SEM009", `ENUM value "${v.value}" is not an email address`, v.location, { context: ctx });
         }
       } else {

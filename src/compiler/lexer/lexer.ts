@@ -132,27 +132,37 @@ export class Lexer {
   private scanNumber(): void {
     const start = this.position();
     let isFloat = false;
+    let malformed = false;
     if (this.peek() === "-") this.advance();
     while (isDigit(this.peek())) this.advance();
 
-    if (this.peek() === "." && isDigit(this.peek(1))) {
+    if (this.peek() === ".") {
       isFloat = true;
       this.advance();
+      malformed = !isDigit(this.peek());
       while (isDigit(this.peek())) this.advance();
     }
 
-    if ((this.peek() === "e" || this.peek() === "E") &&
-      (isDigit(this.peek(1)) || ((this.peek(1) === "+" || this.peek(1) === "-") && isDigit(this.peek(2))))) {
+    if (this.peek() === "e" || this.peek() === "E") {
       isFloat = true;
       this.advance();
       if (this.peek() === "+" || this.peek() === "-") this.advance();
+      if (!isDigit(this.peek())) malformed = true;
       while (isDigit(this.peek())) this.advance();
     }
 
-    // A number immediately followed by identifier characters or a dot ("12abc", "1.", "1.2.3")
-    // is malformed. Consume the whole run so we report it once.
-    if (isIdentPart(this.peek()) || this.peek() === ".") {
-      while (!this.atEnd() && (isIdentPart(this.peek()) || this.peek() === ".")) this.advance();
+    // Keep a malformed numeric run together, including a sign immediately
+    // after an exponent marker. Do not swallow a neighboring signed number.
+    while (!this.atEnd()) {
+      const ch = this.peek();
+      const previous = this.source.charAt(this.offset - 1);
+      if (!isIdentPart(ch) && ch !== "." &&
+          !((ch === "+" || ch === "-") && (previous === "e" || previous === "E"))) break;
+      malformed = true;
+      this.advance();
+    }
+
+    if (malformed) {
       const text = this.source.slice(start.offset, this.offset);
       this.diagnostics.push(
         makeDiagnostic("LEX003", "lexer", `Malformed number literal '${text}'`, this.rangeFrom(start), {
@@ -164,6 +174,17 @@ export class Lexer {
 
     const text = this.source.slice(start.offset, this.offset);
     const value = Number(text);
+    // Number() also rounds sufficiently small nonzero magnitudes to zero.
+    // Examine only the significand: 0e-999 is still exactly zero.
+    if (value === 0 && /[1-9]/.test(text.split(/[eE]/, 1)[0])) {
+      this.diagnostics.push(
+        makeDiagnostic("LEX003", "lexer", `Number literal '${text}' underflows to zero`, this.rangeFrom(start), {
+          explanation: "A nonzero decimal literal must remain nonzero in the compiler's finite JavaScript number representation.",
+          suggestion: "Use a representable nonzero value (for example 5e-324) or write zero explicitly if intended.",
+        }),
+      );
+      return;
+    }
     if (!Number.isFinite(value) || (!isFloat && !Number.isSafeInteger(value))) {
       this.diagnostics.push(
         makeDiagnostic("LEX003", "lexer", `Number literal '${text}' is out of range`, this.rangeFrom(start), {
