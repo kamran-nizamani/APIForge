@@ -116,7 +116,7 @@ Modifiers follow the complete type, so an object field reads `FIELD address OBJE
 
 ### 4.1 API
 
-`API Name VERSION "x.y.z" [DESCRIPTION "..."]` — exactly one, first in the file (PAR003 if missing, PAR005 if repeated). An empty version is SEM022; a non-semantic version (e.g. `"v1"`) is warning SEM103.
+`API Name VERSION "x.y.z" [DESCRIPTION "..."]` — exactly one, first in the file (PAR003 if missing, PAR005 if repeated). An empty version is SEM022; a non-semantic version (e.g. `"v1"`) is warning SEM103. Non-semantic labels remain unchanged in the OpenAPI version and schema identifier inputs; generated TypeScript and validator file headers display line breaks as escaped text, so labels cannot extend past the header comment.
 
 ### 4.2 Models
 
